@@ -187,6 +187,30 @@ CORS_ALLOWED_ORIGINS = [
     'http://127.0.0.1:5173',
 ]
 
+# Allow cookies/auth headers on cross-origin requests (required for JWT Bearer to work from browser)
+CORS_ALLOW_CREDENTIALS = True
+
+# Allow all standard headers including Authorization and Content-Type
+CORS_ALLOW_HEADERS = [
+    'accept',
+    'accept-encoding',
+    'authorization',
+    'content-type',
+    'dnt',
+    'origin',
+    'user-agent',
+    'x-csrftoken',
+    'x-requested-with',
+]
+
+# Tell Django's CSRF middleware to trust requests coming from the Vite dev server.
+# Without this, the CSRF middleware rejects cross-origin POST requests before they
+# even reach DRF's JWT authentication layer.
+CSRF_TRUSTED_ORIGINS = [
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+]
+
 # Blockchain Configuration (web3.py wrapper settings)
 BLOCKCHAIN_RPC_URL = os.getenv('BLOCKCHAIN_RPC_URL', 'http://127.0.0.1:7545')
 BLOCKCHAIN_CHAIN_ID = int(os.getenv('BLOCKCHAIN_CHAIN_ID', '1337') or '1337')

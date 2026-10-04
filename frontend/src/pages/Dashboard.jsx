@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import authService from '../services/authService';
 
@@ -116,6 +117,29 @@ const Dashboard = () => {
             </div>
           </div>
         </div>
+
+        {/* Quick Shortcut for ISSUER Role */}
+        {userRole === 'ISSUER' && (
+          <div className="bg-indigo-950/40 border border-indigo-800/80 rounded-2xl p-6 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center space-x-4">
+              <div className="w-12 h-12 rounded-xl bg-indigo-900/60 border border-indigo-700/60 flex items-center justify-center text-indigo-300 text-2xl shrink-0">
+                🏛️
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-white">Institution Management Portal</h2>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  View your institution's registration status, review workflow, and blockchain whitelist.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/institutions/dashboard"
+              className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl shadow-lg shadow-indigo-600/30 transition text-center shrink-0"
+            >
+              Go to Institution Dashboard →
+            </Link>
+          </div>
+        )}
 
         {/* Auth Details & Diagnostic Card */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
