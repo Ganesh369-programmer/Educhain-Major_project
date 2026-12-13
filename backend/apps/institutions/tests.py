@@ -638,3 +638,185 @@ class CustodialWalletEncryptionTests(APITestCase):
         # Nonexistent wallet address
         with self.assertRaises(BlockchainError):
             BlockchainService.get_issuer_private_key('0x0000000000000000000000000000000000000000')
+
+
+class AdminPortalAndWalletStatusTests(APITestCase):
+    """
+    Tests for Admin Institution Approval/Rejection & Issuer Wallet Whitelist Status.
+    Negative cases first, followed by wallet-status verification.
+    """
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser(
+            email='portal_admin@educhain.local',
+            password='Password123!',
+        )
+        self.student = User.objects.create_user(
+            email='portal_student@educhain.local',
+            password='Password123!',
+            role=UserRole.STUDENT,
+        )
+        self.issuer = User.objects.create_user(
+            email='portal_issuer@stateu.edu',
+            password='Password123!',
+            role=UserRole.ISSUER,
+        )
+        self.other_issuer = User.objects.create_user(
+            email='other_issuer@otheru.edu',
+            password='Password123!',
+            role=UserRole.ISSUER,
+        )
+        self.recruiter = User.objects.create_user(
+            email='portal_recruiter@company.com',
+            password='Password123!',
+            role=UserRole.RECRUITER,
+        )
+
+        self.institution = Institution.objects.create(
+            name='Portal Test University',
+            institution_type=InstitutionType.UNIVERSITY,
+            official_website='https://stateu.edu',
+            official_email_domain='stateu.edu',
+            registration_number='AICTE-PORTAL-001',
+            gst_number='27AABCU9603R1ZM',
+            proof_document=make_proof_file(),
+            wallet_address='0x90F8bf6A479f320ead074411a4B0e7944Ea8c9C1',
+            status=InstitutionStatus.PENDING,
+        )
+        IssuerProfile.objects.create(
+            user=self.issuer,
+            institution=self.institution,
+            is_primary_contact=True,
+        )
+
+    def test_1_non_admin_cannot_approve_or_reject(self):
+        """Anonymous gets 401; student, issuer, and recruiter get 403 on approve/reject."""
+        approve_url = f'/api/v1/institutions/{self.institution.id}/approve/'
+        reject_url = f'/api/v1/institutions/{self.institution.id}/reject/'
+
+        # Anonymous -> 401
+        self.assertEqual(
+            self.client.post(approve_url, {'trust_tier': 1}, format='json').status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.assertEqual(
+            self.client.post(reject_url, {'reason': 'Invalid docs'}, format='json').status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        # Student, Issuer, Recruiter -> 403
+        for user in (self.student, self.issuer, self.recruiter):
+            self.client.credentials(HTTP_AUTHORIZATION=auth_header(user))
+            self.assertEqual(
+                self.client.post(approve_url, {'trust_tier': 1}, format='json').status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+            self.assertEqual(
+                self.client.post(reject_url, {'reason': 'Invalid docs'}, format='json').status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+
+    def test_2_approving_already_reviewed_institution_returns_409(self):
+        """Approving an already APPROVED or REJECTED institution returns 409 Conflict."""
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.admin))
+        approve_url = f'/api/v1/institutions/{self.institution.id}/approve/'
+
+        for reviewed_status in (InstitutionStatus.APPROVED, InstitutionStatus.REJECTED):
+            self.institution.status = reviewed_status
+            self.institution.save(update_fields=['status'])
+
+            resp = self.client.post(approve_url, {'trust_tier': 1}, format='json')
+            self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+            self.assertEqual(resp.data['code'], 'CONFLICT')
+
+    def test_3_rejecting_with_empty_reason_returns_400(self):
+        """Rejecting with missing or empty reason returns 400 Bad Request."""
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.admin))
+        reject_url = f'/api/v1/institutions/{self.institution.id}/reject/'
+
+        for payload in ({}, {'reason': ''}, {'reason': '   '}):
+            resp = self.client.post(reject_url, payload, format='json')
+            self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertEqual(resp.data['code'], 'VALIDATION_ERROR')
+
+        self.institution.refresh_from_db()
+        self.assertEqual(self.institution.status, InstitutionStatus.PENDING)
+
+    def test_4_chain_failure_during_approve_leaves_pending_and_returns_502(self):
+        """If the blockchain call fails during approve, institution stays PENDING and returns 502."""
+        from unittest.mock import patch
+        from apps.blockchain.exceptions import BlockchainError
+
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.admin))
+        approve_url = f'/api/v1/institutions/{self.institution.id}/approve/'
+
+        with patch(
+            'apps.institutions.views.BlockchainService.approve_issuer',
+            side_effect=BlockchainError("RPC node unreachable"),
+        ):
+            resp = self.client.post(approve_url, {'trust_tier': 1}, format='json')
+            self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
+            self.assertEqual(resp.data['code'], 'BLOCKCHAIN_ERROR')
+
+        self.institution.refresh_from_db()
+        self.assertEqual(self.institution.status, InstitutionStatus.PENDING)
+        self.assertIsNone(self.institution.reviewed_by)
+        self.assertIsNone(self.institution.reviewed_at)
+
+    def test_5_wallet_status_detects_db_bypass_vs_real_approval(self):
+        """
+        Wallet-status endpoint reports is_whitelisted_onchain=False when status was set
+        to APPROVED directly in DB, and True after real approval. Also checks auth & 502.
+        """
+        from unittest.mock import patch
+        from apps.blockchain.exceptions import BlockchainError
+
+        wallet_url = f'/api/v1/issuers/{self.institution.id}/wallet/'
+
+        # Negative auth checks on wallet endpoint
+        self.assertEqual(self.client.get(wallet_url).status_code, status.HTTP_401_UNAUTHORIZED)
+        for non_owner in (self.student, self.recruiter, self.other_issuer):
+            self.client.credentials(HTTP_AUTHORIZATION=auth_header(non_owner))
+            self.assertEqual(self.client.get(wallet_url).status_code, status.HTTP_403_FORBIDDEN)
+
+        # Simulate DB-only bypass (APPROVED without calling approve endpoint)
+        self.institution.status = InstitutionStatus.APPROVED
+        self.institution.save(update_fields=['status'])
+
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.admin))
+        with patch('apps.institutions.views.BlockchainService.is_authorized_issuer', return_value=False):
+            resp = self.client.get(wallet_url)
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+            self.assertEqual(resp.data['wallet_address'], self.institution.wallet_address)
+            self.assertFalse(resp.data['is_whitelisted_onchain'])
+
+        # Reset to PENDING, run real approve endpoint, then check wallet status
+        self.institution.status = InstitutionStatus.PENDING
+        self.institution.save(update_fields=['status'])
+
+        fake_tx = '0x' + 'ab' * 32
+        with patch('apps.institutions.views.BlockchainService.approve_issuer', return_value=fake_tx):
+            approve_resp = self.client.post(
+                f'/api/v1/institutions/{self.institution.id}/approve/',
+                {'trust_tier': 1},
+                format='json',
+            )
+            self.assertEqual(approve_resp.status_code, status.HTTP_200_OK)
+
+        with patch('apps.institutions.views.BlockchainService.is_authorized_issuer', return_value=True):
+            # Both Admin and own Issuer can read wallet status
+            for authorized_user in (self.admin, self.issuer):
+                self.client.credentials(HTTP_AUTHORIZATION=auth_header(authorized_user))
+                resp = self.client.get(wallet_url)
+                self.assertEqual(resp.status_code, status.HTTP_200_OK)
+                self.assertTrue(resp.data['is_whitelisted_onchain'])
+
+        # Chain unreachable returns 502 BLOCKCHAIN_ERROR
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.admin))
+        with patch(
+            'apps.institutions.views.BlockchainService.is_authorized_issuer',
+            side_effect=BlockchainError("Node down"),
+        ):
+            err_resp = self.client.get(wallet_url)
+            self.assertEqual(err_resp.status_code, status.HTTP_502_BAD_GATEWAY)
+            self.assertEqual(err_resp.data['code'], 'BLOCKCHAIN_ERROR')

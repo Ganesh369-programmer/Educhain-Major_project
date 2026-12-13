@@ -16,10 +16,20 @@ class InstitutionAdmin(admin.ModelAdmin):
     list_filter = ('status', 'institution_type', 'trust_tier')
     search_fields = ('name', 'wallet_address', 'registration_number', 'official_email_domain')
     ordering = ('-created_at',)
+    # Why approval/rejection MUST go through the API (/api/v1/institutions/{id}/approve/)
+    # rather than Django admin edits:
+    # Editing `status` or `trust_tier` directly in Django admin only mutates the
+    # off-chain SQLite database. It skips generating the institution's custodial
+    # signing wallet, skips calling `approveIssuer()` on the smart contract, and
+    # leaves `reviewed_by` / `reviewed_at` / `BlockchainTransaction` out of sync.
+    # Making all review and wallet fields read-only prevents accidental bypasses.
     readonly_fields = (
         'id',
         'created_at',
         'updated_at',
+        'status',
+        'trust_tier',
+        'reviewed_by',
         'reviewed_at',
         'wallet_address',
         'registered_wallet_address',
@@ -47,6 +57,7 @@ class InstitutionAdmin(admin.ModelAdmin):
             ),
         }),
         ('Review', {
+            'description': 'Approve or reject only through the Admin Portal, so the blockchain whitelist stays in sync.',
             'fields': (
                 'status',
                 'trust_tier',

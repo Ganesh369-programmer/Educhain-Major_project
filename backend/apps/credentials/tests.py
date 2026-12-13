@@ -253,11 +253,20 @@ class IpfsServiceUnitTests(TestCase):
 
 class Phase8CredentialIssuanceIntegrationTests(APITestCase):
     def setUp(self):
-        # 1. Approved Institution and Issuer Account
+        import uuid
+
+        self.run_uid = uuid.uuid4().hex[:8]
+        self.admin_user = User.objects.create_superuser(
+            email='phase8_admin@educhain.local',
+            password='Password123!',
+        )
+
+        # 1. Register Institution as PENDING, then approve through the real approve API
+        #    so custodial wallet + encrypted_private_key + reviewed_by are created properly.
         self.approved_institution = make_institution(
             name='State University',
             wallet_address='0x22d491Bde2303f2f43325b2108D26f1eAbA1e32b',
-            status=InstitutionStatus.APPROVED,
+            status=InstitutionStatus.PENDING,
         )
         self.issuer_user = User.objects.create_user(
             email='issuer@stateu.edu',
@@ -269,6 +278,24 @@ class Phase8CredentialIssuanceIntegrationTests(APITestCase):
             institution=self.approved_institution,
             is_primary_contact=True,
         )
+
+        with patch('apps.blockchain.services.BlockchainService.approve_issuer', return_value='0x' + '01' * 32):
+            approve_resp = self.client.post(
+                f'/api/v1/institutions/{self.approved_institution.id}/approve/',
+                {'trust_tier': 1},
+                HTTP_AUTHORIZATION=auth_header(self.admin_user),
+                format='json',
+            )
+            self.assertEqual(approve_resp.status_code, status.HTTP_200_OK)
+        self.approved_institution.refresh_from_db()
+
+        # Mock on-chain whitelist check for the custodial wallet generated during setUp
+        whitelist_patcher = patch(
+            'apps.blockchain.services.BlockchainService.is_authorized_issuer',
+            return_value=True,
+        )
+        whitelist_patcher.start()
+        self.addCleanup(whitelist_patcher.stop)
 
         # 2. Unapproved (PENDING) Institution and Issuer Account
         self.unapproved_institution = make_institution(
@@ -329,7 +356,7 @@ class Phase8CredentialIssuanceIntegrationTests(APITestCase):
         with 400 Bad Request before calling the blockchain a second time.
         """
         self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.issuer_user))
-        file_content = b"%PDF-1.4 Unique diploma bytes for duplicate test"
+        file_content = f"%PDF-1.4 Unique diploma bytes for duplicate test {self.run_uid}".encode('utf-8')
         file_1 = SimpleUploadedFile("diploma.pdf", file_content, content_type="application/pdf")
         fake_tx = '0x' + 'aa' * 32
 
@@ -374,7 +401,8 @@ class Phase8CredentialIssuanceIntegrationTests(APITestCase):
         Confirm the Credential row does NOT end up falsely marked ACTIVE.
         """
         self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.issuer_user))
-        test_file = SimpleUploadedFile("degree_fail.pdf", b"%PDF-1.4 failure test content", content_type="application/pdf")
+        raw_fail_bytes = f"%PDF-1.4 failure test content {self.run_uid}".encode('utf-8')
+        test_file = SimpleUploadedFile("degree_fail.pdf", raw_fail_bytes, content_type="application/pdf")
 
         # Simulate node unreachable mid-call
         simulated_error = BlockchainError("Unable to connect to blockchain node at http://127.0.0.1:7545")
@@ -395,13 +423,10 @@ class Phase8CredentialIssuanceIntegrationTests(APITestCase):
             self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
             self.assertEqual(response.data.get('code'), 'BLOCKCHAIN_ERROR')
 
-            # CRITICAL CHECK: The Credential row must NOT be marked ACTIVE
-            doc_hash = compute_document_hash(b"%PDF-1.4 failure test content")
+            # CRITICAL CHECK: The Credential row must NOT remain ACTIVE or stuck PENDING
+            doc_hash = compute_document_hash(raw_fail_bytes)
             cred = Credential.objects.filter(document_hash=doc_hash).first()
-            self.assertIsNotNone(cred)
-            self.assertEqual(cred.status, CredentialStatus.PENDING)
-            self.assertNotEqual(cred.status, CredentialStatus.ACTIVE)
-            self.assertIsNone(cred.tx_hash)
+            self.assertIsNone(cred)
 
     def test_4_happy_path_issue_confirms_active_and_onchain_verification(self):
         """
@@ -414,7 +439,7 @@ class Phase8CredentialIssuanceIntegrationTests(APITestCase):
         5. verify_credential returns matching authentic data.
         """
         self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.issuer_user))
-        raw_doc = b"%PDF-1.4 Alice's Official Degree Certificate 2026"
+        raw_doc = f"%PDF-1.4 Alice's Official Degree Certificate 2026 {self.run_uid}".encode('utf-8')
         test_file = SimpleUploadedFile("alice_degree.pdf", raw_doc, content_type="application/pdf")
         expected_hash = compute_document_hash(raw_doc)
         expected_cid = compute_ipfs_cid(raw_doc)
@@ -494,8 +519,8 @@ class Phase8CredentialIssuanceIntegrationTests(APITestCase):
             "nonexistent_student@test.local,Degree,B.E. CS,2026-05-15,bob_cert.pdf\n"
         )
         csv_file = SimpleUploadedFile("batch.csv", csv_content.encode('utf-8'), content_type="text/csv")
-        file_alice = SimpleUploadedFile("alice_cert.pdf", b"Alice Transcript 2026", content_type="application/pdf")
-        file_bob = SimpleUploadedFile("bob_cert.pdf", b"Bob Transcript 2026", content_type="application/pdf")
+        file_alice = SimpleUploadedFile("alice_cert.pdf", f"Alice Transcript 2026 {self.run_uid}".encode('utf-8'), content_type="application/pdf")
+        file_bob = SimpleUploadedFile("bob_cert.pdf", f"Bob Transcript 2026 {self.run_uid}".encode('utf-8'), content_type="application/pdf")
 
         fake_batch_tx = '0x' + 'bb' * 32
 
@@ -535,7 +560,7 @@ class Phase8CredentialIssuanceIntegrationTests(APITestCase):
             f"{self.student.user.email},Degree,B.E. CS,2026-05-15,alice.pdf\n"
         )
         csv_file = SimpleUploadedFile("batch.csv", csv_content.encode('utf-8'), content_type="text/csv")
-        file_alice = SimpleUploadedFile("alice.pdf", b"Alice Unique Cert Content", content_type="application/pdf")
+        file_alice = SimpleUploadedFile("alice.pdf", f"Alice Unique Cert Content {self.run_uid}".encode('utf-8'), content_type="application/pdf")
 
         with patch('apps.blockchain.services.BlockchainService.batch_issue_credentials', return_value='0x' + '11' * 32):
             batch_res = self.client.post(
@@ -554,3 +579,394 @@ class Phase8CredentialIssuanceIntegrationTests(APITestCase):
             self.assertEqual(status_res.data['total'], 1)
             self.assertEqual(status_res.data['processed'], 1)
             self.assertEqual(status_res.data['failures'], [])
+
+
+class RevocationTests(APITestCase):
+    def setUp(self):
+        self.student = make_student(email='student_rev@test.local')
+        self.institution = make_institution(
+            name='Alpha University',
+            wallet_address='0x90F8bf6A479f320ead074411a4B0e7944Ea8c9C1',
+            status=InstitutionStatus.APPROVED,
+        )
+        self.issuer_user = User.objects.create_user(
+            email='issuer_owner@alpha.edu',
+            password='Password123!',
+            role=UserRole.ISSUER,
+        )
+        IssuerProfile.objects.create(
+            user=self.issuer_user,
+            institution=self.institution,
+            is_primary_contact=True,
+        )
+
+        # Other institution and other issuer
+        self.other_institution = make_institution(
+            name='Beta Institute',
+            wallet_address='0xFFcf8FDEE72ac11b5c542428B35EEF5769C409f0',
+            status=InstitutionStatus.APPROVED,
+            registration_number='AICTE-BETA-002',
+        )
+        self.other_issuer_user = User.objects.create_user(
+            email='issuer_other@beta.edu',
+            password='Password123!',
+            role=UserRole.ISSUER,
+        )
+        IssuerProfile.objects.create(
+            user=self.other_issuer_user,
+            institution=self.other_institution,
+            is_primary_contact=True,
+        )
+
+        # Admin user
+        self.admin_user = User.objects.create_user(
+            email='platform_admin@educhain.local',
+            password='Password123!',
+            role=UserRole.ADMIN,
+        )
+
+        # Active credential to test with
+        self.credential = make_credential(
+            student=self.student,
+            institution=self.institution,
+            status=CredentialStatus.ACTIVE,
+            document_hash='0x' + 'e1' * 32,
+        )
+
+    def test_non_owner_issuer_gets_403(self):
+        """Non-owner issuer gets 403 Forbidden when attempting to revoke another institution's credential."""
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.other_issuer_user))
+        response = self.client.post(
+            f'/api/v1/credentials/{self.credential.id}/revoke/',
+            {'reason': 'Unauthorized revocation attempt'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(response.data['code'], 'FORBIDDEN')
+        self.credential.refresh_from_db()
+        self.assertEqual(self.credential.status, CredentialStatus.ACTIVE)
+
+    def test_already_revoked_gets_409(self):
+        """Revoking a credential that is already REVOKED returns 409 Conflict."""
+        self.credential.status = CredentialStatus.REVOKED
+        self.credential.revocation_reason = 'Previously revoked'
+        self.credential.save(update_fields=['status', 'revocation_reason'])
+
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.issuer_user))
+        response = self.client.post(
+            f'/api/v1/credentials/{self.credential.id}/revoke/',
+            {'reason': 'Second revocation attempt'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(response.data['code'], 'CONFLICT')
+
+    def test_empty_reason_gets_400(self):
+        """Revocation with missing, empty, or whitespace-only reason returns 400 Bad Request."""
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.issuer_user))
+
+        # Missing reason
+        response1 = self.client.post(
+            f'/api/v1/credentials/{self.credential.id}/revoke/',
+            {},
+            format='json',
+        )
+        self.assertEqual(response1.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response1.data['code'], 'VALIDATION_ERROR')
+
+        # Empty whitespace reason
+        response2 = self.client.post(
+            f'/api/v1/credentials/{self.credential.id}/revoke/',
+            {'reason': '   '},
+            format='json',
+        )
+        self.assertEqual(response2.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response2.data['code'], 'VALIDATION_ERROR')
+
+    def test_chain_failure_leaves_status_active(self):
+        """If the blockchain transaction fails, credential MUST remain ACTIVE in the DB and return 502."""
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.issuer_user))
+
+        with patch('apps.blockchain.services.BlockchainService.revoke_credential', side_effect=BlockchainError("RPC connection timeout")):
+            response = self.client.post(
+                f'/api/v1/credentials/{self.credential.id}/revoke/',
+                {'reason': 'Degree issued in error'},
+                format='json',
+            )
+            self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
+            self.assertEqual(response.data['code'], 'BLOCKCHAIN_ERROR')
+
+        # Ensure database record was NOT mutated
+        self.credential.refresh_from_db()
+        self.assertEqual(self.credential.status, CredentialStatus.ACTIVE)
+        self.assertIsNone(self.credential.revoked_at)
+        self.assertIsNone(self.credential.revocation_reason)
+
+    def test_happy_path_ends_revoked_and_verify_credential_shows_revoked(self):
+        """Happy path: Issuer revokes credential -> status=REVOKED, on-chain verify shows revoked=True."""
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.issuer_user))
+        fake_tx = '0x' + 'aa' * 32
+
+        with patch('apps.blockchain.services.BlockchainService.revoke_credential', return_value=fake_tx) as mock_revoke:
+            response = self.client.post(
+                f'/api/v1/credentials/{self.credential.id}/revoke/',
+                {'reason': 'Academic misconduct finding after review.'},
+                format='json',
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(response.data['status'], 'REVOKED')
+            self.assertEqual(response.data['tx_hash'], fake_tx)
+            mock_revoke.assert_called_once()
+
+        self.credential.refresh_from_db()
+        self.assertEqual(self.credential.status, CredentialStatus.REVOKED)
+        self.assertIsNotNone(self.credential.revoked_at)
+        self.assertEqual(self.credential.revocation_reason, 'Academic misconduct finding after review.')
+
+        # Verify endpoint reflects the revocation
+        mock_verify_result = {
+            'exists': True,
+            'revoked': True,
+            'issuer': self.institution.wallet_address,
+            'document_hash': self.credential.document_hash,
+            'issued_on': 1770000000,
+        }
+        with patch('apps.blockchain.services.BlockchainService.verify_credential', return_value=mock_verify_result):
+            verify_res = self.client.get(f'/api/v1/verify/{self.credential.id}/')
+            self.assertEqual(verify_res.status_code, status.HTTP_200_OK)
+            self.assertEqual(verify_res.data['result'], 'REVOKED')
+            self.assertEqual(verify_res.data['revocation_reason'], 'Academic misconduct finding after review.')
+
+    def test_admin_override_revocation_success(self):
+        """Admin can revoke any credential via admin override path."""
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.admin_user))
+        fake_tx = '0x' + 'dd' * 32
+
+        with patch('apps.blockchain.services.BlockchainService.revoke_credential', return_value=fake_tx) as mock_revoke:
+            response = self.client.post(
+                f'/api/v1/credentials/{self.credential.id}/revoke/',
+                {'reason': 'Administrative dispute resolution override.'},
+                format='json',
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(response.data['status'], 'REVOKED')
+            self.assertTrue(mock_revoke.call_args[1].get('is_admin_override'))
+
+
+class OnChainReadinessAndCleanupIssuanceTests(APITestCase):
+    """
+    Tests for:
+    1. Unwhitelisted / key-less DB-APPROVED issuer gets 409 ISSUER_NOT_ONCHAIN_APPROVED with 0 rows created.
+    2. Chain failure after row creation deletes the PENDING row so re-upload succeeds.
+    3. Happy path unchanged.
+    """
+
+    def setUp(self):
+        self.student = make_student(email='cleanup_student@educhain.local')
+
+        # DB-APPROVED institution WITHOUT custodial encrypted_private_key (DB bypass)
+        self.bypass_inst = make_institution(
+            name='Bypass University',
+            wallet_address='0x44d491Bde2303f2f43325b2108D26f1eAbA1e32d',
+            status=InstitutionStatus.APPROVED,
+            registration_number='AICTE-BYPASS-01',
+        )
+        self.bypass_issuer = User.objects.create_user(
+            email='bypass@bypassu.edu',
+            password='Password123!',
+            role=UserRole.ISSUER,
+        )
+        IssuerProfile.objects.create(
+            user=self.bypass_issuer,
+            institution=self.bypass_inst,
+            is_primary_contact=True,
+        )
+
+        # Properly provisioned institution WITH encrypted_private_key
+        self.ready_inst = make_institution(
+            name='Ready University',
+            wallet_address='0x55d491Bde2303f2f43325b2108D26f1eAbA1e32e',
+            status=InstitutionStatus.APPROVED,
+            registration_number='AICTE-READY-02',
+        )
+        self.ready_inst.generate_custodial_wallet()
+        self.ready_inst.save()
+
+        self.ready_issuer = User.objects.create_user(
+            email='ready@readyu.edu',
+            password='Password123!',
+            role=UserRole.ISSUER,
+        )
+        IssuerProfile.objects.create(
+            user=self.ready_issuer,
+            institution=self.ready_inst,
+            is_primary_contact=True,
+        )
+
+        self.issue_url = '/api/v1/credentials/issue/'
+        self.batch_url = '/api/v1/credentials/issue-batch/'
+
+    def test_1_unwhitelisted_issuer_gets_409_with_no_row_created(self):
+        """
+        Both missing encrypted_private_key and is_authorized_issuer=False return 409
+        ISSUER_NOT_ONCHAIN_APPROVED with 0 Credential rows created (single & batch).
+        """
+        expected_msg = (
+            "This institution is not fully approved on the blockchain. "
+            "Ask a platform admin to re-approve it."
+        )
+
+        # Case A: No encrypted_private_key
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.bypass_issuer))
+        doc = SimpleUploadedFile("cert.pdf", b"%PDF-1.4 bypass test", content_type="application/pdf")
+        with patch('apps.blockchain.services.BlockchainService.is_authorized_issuer') as mock_auth:
+            resp = self.client.post(
+                self.issue_url,
+                {
+                    'student_email': self.student.user.email,
+                    'credential_type': 'Degree',
+                    'title': 'B.Tech CS',
+                    'issue_date': '2026-05-20',
+                    'document': doc,
+                },
+                format='multipart',
+            )
+            self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+            self.assertEqual(resp.data['code'], 'ISSUER_NOT_ONCHAIN_APPROVED')
+            self.assertEqual(resp.data['detail'], expected_msg)
+            mock_auth.assert_not_called()
+            self.assertEqual(Credential.objects.count(), 0)
+
+        # Case B: Has encrypted_private_key, but smart contract says not whitelisted
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.ready_issuer))
+        doc2 = SimpleUploadedFile("cert2.pdf", b"%PDF-1.4 not whitelisted", content_type="application/pdf")
+        with patch('apps.blockchain.services.BlockchainService.is_authorized_issuer', return_value=False):
+            resp2 = self.client.post(
+                self.issue_url,
+                {
+                    'student_email': self.student.user.email,
+                    'credential_type': 'Degree',
+                    'title': 'B.Tech CS',
+                    'issue_date': '2026-05-20',
+                    'document': doc2,
+                },
+                format='multipart',
+            )
+            self.assertEqual(resp2.status_code, status.HTTP_409_CONFLICT)
+            self.assertEqual(resp2.data['code'], 'ISSUER_NOT_ONCHAIN_APPROVED')
+            self.assertEqual(resp2.data['detail'], expected_msg)
+            self.assertEqual(Credential.objects.count(), 0)
+
+        # Case C: Batch endpoint also returns 409 with 0 rows created
+        csv_file = SimpleUploadedFile(
+            "batch.csv",
+            f"student_email,credential_type,title,issue_date,document_filename\n{self.student.user.email},Degree,B.Tech,2026-05-20,c.pdf\n".encode('utf-8'),
+            content_type="text/csv",
+        )
+        doc3 = SimpleUploadedFile("c.pdf", b"%PDF-1.4 batch unwhitelisted", content_type="application/pdf")
+        with patch('apps.blockchain.services.BlockchainService.is_authorized_issuer', return_value=False):
+            batch_resp = self.client.post(
+                self.batch_url,
+                {'csv_file': csv_file, 'c.pdf': doc3},
+                format='multipart',
+            )
+            self.assertEqual(batch_resp.status_code, status.HTTP_409_CONFLICT)
+            self.assertEqual(batch_resp.data['code'], 'ISSUER_NOT_ONCHAIN_APPROVED')
+            self.assertEqual(Credential.objects.count(), 0)
+
+    def test_2_chain_failure_deletes_pending_row_allowing_retry(self):
+        """
+        If BlockchainService.issue_credential fails, return 502 and delete the PENDING row
+        so the same file can be retried without hitting DUPLICATE_DOCUMENT.
+        """
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.ready_issuer))
+        raw_bytes = b"%PDF-1.4 retryable certificate bytes"
+
+        with patch('apps.blockchain.services.BlockchainService.is_authorized_issuer', return_value=True):
+            with patch(
+                'apps.blockchain.services.BlockchainService.issue_credential',
+                side_effect=BlockchainError("RPC timeout"),
+            ):
+                fail_resp = self.client.post(
+                    self.issue_url,
+                    {
+                        'student_email': self.student.user.email,
+                        'credential_type': 'Degree',
+                        'title': 'B.Sc Physics',
+                        'issue_date': '2026-05-20',
+                        'document': SimpleUploadedFile("retry.pdf", raw_bytes, content_type="application/pdf"),
+                    },
+                    format='multipart',
+                )
+                self.assertEqual(fail_resp.status_code, status.HTTP_502_BAD_GATEWAY)
+                self.assertEqual(fail_resp.data['code'], 'BLOCKCHAIN_ERROR')
+                # CRITICAL: No PENDING row left behind
+                self.assertEqual(Credential.objects.count(), 0)
+
+            # Retry with the EXACT SAME file succeeds once chain recovers
+            fake_tx = '0x' + 'cc' * 32
+            with patch('apps.blockchain.services.BlockchainService.issue_credential', return_value=fake_tx):
+                retry_resp = self.client.post(
+                    self.issue_url,
+                    {
+                        'student_email': self.student.user.email,
+                        'credential_type': 'Degree',
+                        'title': 'B.Sc Physics',
+                        'issue_date': '2026-05-20',
+                        'document': SimpleUploadedFile("retry.pdf", raw_bytes, content_type="application/pdf"),
+                    },
+                    format='multipart',
+                )
+                self.assertEqual(retry_resp.status_code, status.HTTP_201_CREATED)
+                self.assertEqual(retry_resp.data['status'], 'ACTIVE')
+                self.assertEqual(Credential.objects.count(), 1)
+
+    def test_3_batch_chain_failure_deletes_pending_rows(self):
+        """Batch chain failure deletes PENDING rows so batch files can be retried."""
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.ready_issuer))
+        csv_file = SimpleUploadedFile(
+            "batch.csv",
+            f"student_email,credential_type,title,issue_date,document_filename\n{self.student.user.email},Degree,B.Tech,2026-05-20,b.pdf\n".encode('utf-8'),
+            content_type="text/csv",
+        )
+        doc = SimpleUploadedFile("b.pdf", b"%PDF-1.4 batch retry", content_type="application/pdf")
+
+        with patch('apps.blockchain.services.BlockchainService.is_authorized_issuer', return_value=True):
+            with patch(
+                'apps.blockchain.services.BlockchainService.batch_issue_credentials',
+                side_effect=BlockchainError("RPC down"),
+            ):
+                resp = self.client.post(
+                    self.batch_url,
+                    {'csv_file': csv_file, 'b.pdf': doc},
+                    format='multipart',
+                )
+                self.assertEqual(resp.status_code, status.HTTP_202_ACCEPTED)
+                self.assertEqual(resp.data['processed'], 0)
+                self.assertEqual(resp.data['issued'], [])
+                self.assertEqual(Credential.objects.count(), 0)
+
+    def test_4_happy_path_unchanged(self):
+        """Happy path: whitelisted issuer with custodial key issues ACTIVE credential."""
+        self.client.credentials(HTTP_AUTHORIZATION=auth_header(self.ready_issuer))
+        fake_tx = '0x' + 'ee' * 32
+        doc = SimpleUploadedFile("happy.pdf", b"%PDF-1.4 happy path doc", content_type="application/pdf")
+
+        with patch('apps.blockchain.services.BlockchainService.is_authorized_issuer', return_value=True), \
+             patch('apps.blockchain.services.BlockchainService.issue_credential', return_value=fake_tx):
+            resp = self.client.post(
+                self.issue_url,
+                {
+                    'student_email': self.student.user.email,
+                    'credential_type': 'Degree',
+                    'title': 'B.Tech Computer Engineering',
+                    'issue_date': '2026-06-15',
+                    'document': doc,
+                },
+                format='multipart',
+            )
+            self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+            self.assertEqual(resp.data['status'], 'ACTIVE')
+            self.assertEqual(resp.data['tx_hash'], fake_tx)
+            self.assertEqual(Credential.objects.count(), 1)
+            self.assertEqual(Credential.objects.first().status, CredentialStatus.ACTIVE)

@@ -114,6 +114,27 @@ class AuthenticationTests(APITestCase):
         }, format='json')
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertEqual(response.data['code'], 'UNAUTHENTICATED')
+        self.assertIn('Incorrect password', response.data['detail'])
+
+    def test_login_nonexistent_email(self):
+        response = self.client.post(self.login_url, {
+            'email': 'nonexistent@educhain.local',
+            'password': 'AnyPassword123!'
+        }, format='json')
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(response.data['code'], 'UNAUTHENTICATED')
+        self.assertIn('No account found with this email', response.data['detail'])
+
+    def test_login_inactive_user(self):
+        self.user.is_active = False
+        self.user.save()
+        response = self.client.post(self.login_url, {
+            'email': 'student@educhain.local',
+            'password': 'CorrectPassword123!'
+        }, format='json')
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(response.data['code'], 'UNAUTHENTICATED')
+        self.assertIn('inactive', response.data['detail'].lower())
 
     def test_token_refresh(self):
         login_resp = self.client.post(self.login_url, {

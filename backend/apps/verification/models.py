@@ -9,6 +9,7 @@ class VerificationResult(models.TextChoices):
     REVOKED = 'REVOKED', 'Revoked'
     INVALID = 'INVALID', 'Invalid'
     NOT_FOUND = 'NOT_FOUND', 'Not Found'
+    EXPIRED = 'EXPIRED', 'Expired'
 
 
 class VerificationRecord(models.Model):

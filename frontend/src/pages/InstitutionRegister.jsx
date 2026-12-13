@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import institutionService from '../services/institutionService';
+import FileUpload from '../components/FileUpload';
 
 const INSTITUTION_TYPES = [
   { value: 'UNIVERSITY', label: 'University' },
@@ -458,60 +459,26 @@ const InstitutionRegister = () => {
               )}
             </div>
 
-            {/* Proof Document File Upload */}
-            <div className="space-y-1.5">
-              <label htmlFor="proof_document" className="block text-xs font-medium text-slate-300">
-                Accreditation / Proof Document <span className="text-red-400">*</span>
-              </label>
-              <div
-                className={`border-2 border-dashed rounded-xl p-6 text-center transition bg-slate-950 ${
-                  fieldErrors.proof_document
-                    ? 'border-red-500/80 bg-red-950/20'
-                    : proofDocument
-                    ? 'border-emerald-600/60 bg-emerald-950/10'
-                    : 'border-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <input
-                  id="proof_document"
-                  name="proof_document"
-                  type="file"
-                  onChange={handleFileChange}
-                  accept=".pdf,.png,.jpg,.jpeg"
-                  className="hidden"
-                />
-                <label
-                  htmlFor="proof_document"
-                  className="cursor-pointer flex flex-col items-center justify-center space-y-2"
-                >
-                  <div className="w-12 h-12 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center text-xl text-slate-300">
-                    {proofDocument ? '📄' : '📁'}
-                  </div>
-                  {proofDocument ? (
-                    <div>
-                      <p className="text-sm font-semibold text-emerald-300">
-                        {proofDocument.name}
-                      </p>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        {(proofDocument.size / 1024).toFixed(1)} KB — Click to change file
-                      </p>
-                    </div>
-                  ) : (
-                    <div>
-                      <p className="text-sm font-medium text-indigo-400 hover:text-indigo-300">
-                        Click to browse or upload proof document
-                      </p>
-                      <p className="text-xs text-slate-500 mt-1">
-                        PDF, PNG, JPG (Govt. accreditation, university charter, or certificate of incorporation)
-                      </p>
-                    </div>
-                  )}
-                </label>
-              </div>
-              {fieldErrors.proof_document && (
-                <p className="text-xs text-red-400 mt-1">{fieldErrors.proof_document}</p>
-              )}
-            </div>
+            {/* Proof Document File Upload with Drag & Drop */}
+            <FileUpload
+              id="proof_document"
+              label={
+                <span>
+                  Accreditation / Proof Document <span className="text-red-400">*</span>
+                </span>
+              }
+              hint="PDF, PNG, JPG (Govt. accreditation, university charter, or certificate of incorporation)"
+              accept=".pdf,.png,.jpg,.jpeg"
+              file={proofDocument}
+              onChange={(file) => {
+                setProofDocument(file);
+                if (fieldErrors.proof_document) {
+                  setFieldErrors((prev) => ({ ...prev, proof_document: null }));
+                }
+                if (generalError) setGeneralError(null);
+              }}
+              error={fieldErrors.proof_document}
+            />
           </div>
 
           {/* Form Actions */}

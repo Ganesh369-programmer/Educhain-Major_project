@@ -259,6 +259,7 @@ class BlockchainService:
                 tx_record.gas_used = gas_used
                 tx_record.save(update_fields=['status', 'gas_used'])
                 logger.info("Transaction %s confirmed (gas used: %s)", tx_hash, gas_used)
+                cls._fund_local_custodial_wallet(w3, admin_account, admin_pk, checksum_issuer, chain_id)
                 return tx_hash
             else:
                 tx_record.status = BlockchainTxStatus.FAILED
@@ -273,6 +274,36 @@ class BlockchainService:
             tx_record.save(update_fields=['status'])
             logger.error("Error waiting for transaction receipt %s: %s", tx_hash, exc)
             raise BlockchainError(f"Transaction confirmation failed or timed out: {exc}")
+
+    @classmethod
+    def _fund_local_custodial_wallet(cls, w3, admin_account, admin_pk, target_address, chain_id: int):
+        """
+        On local dev chains (Ganache/Hardhat), a newly generated custodial wallet
+        starts with 0 ETH and cannot pay gas for issueCredential/revokeCredential.
+        Send 1 ETH from the platform admin wallet if balance < 0.1 ETH.
+        """
+        if chain_id not in (1337, 5777):
+            return
+        try:
+            balance = w3.eth.get_balance(target_address)
+            if balance >= w3.to_wei(0.1, 'ether'):
+                return
+            nonce = w3.eth.get_transaction_count(admin_account.address, 'pending')
+            tx = {
+                'to': target_address,
+                'value': w3.to_wei(1, 'ether'),
+                'gas': 21000,
+                'gasPrice': w3.eth.gas_price,
+                'nonce': nonce,
+                'chainId': chain_id,
+            }
+            signed = w3.eth.account.sign_transaction(tx, private_key=admin_pk)
+            raw = getattr(signed, 'raw_transaction', None) or getattr(signed, 'rawTransaction', None)
+            tx_hash_bytes = w3.eth.send_raw_transaction(raw)
+            w3.eth.wait_for_transaction_receipt(tx_hash_bytes, timeout=15)
+            logger.info("Funded local custodial wallet %s with 1 ETH for gas", target_address)
+        except Exception as exc:
+            logger.warning("Could not auto-fund custodial wallet %s: %s", target_address, exc)
 
     @classmethod
     def revoke_issuer(
@@ -562,16 +593,24 @@ class BlockchainService:
     def revoke_credential(
         cls,
         credential_id: Union[str, bytes, UUID],
-        issuer_wallet_address: str,
+        issuer_wallet_address: Optional[str] = None,
         related_object_id: Optional[UUID] = None,
+        is_admin_override: bool = False,
     ) -> str:
         """
         Calls revokeCredential(credentialId) on-chain.
-        Signed by the approved issuer's decrypted custodial private key.
+        Signed by the approved issuer's decrypted custodial private key,
+        or platform admin key if is_admin_override is True.
         Logs transaction to BlockchainTransaction model.
         Returns the transaction hash (str).
         """
-        signer_pk = cls.get_issuer_private_key(issuer_wallet_address)
+        if is_admin_override:
+            signer_pk = cls.get_admin_private_key()
+        else:
+            if not issuer_wallet_address:
+                raise BlockchainError("issuer_wallet_address is required for issuer-signed revocation.")
+            signer_pk = cls.get_issuer_private_key(issuer_wallet_address)
+
         w3 = cls.get_web3()
         contract = cls.get_contract(w3)
 

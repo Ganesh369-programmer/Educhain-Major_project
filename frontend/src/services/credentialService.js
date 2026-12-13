@@ -70,6 +70,22 @@ export const credentialService = {
     const response = await apiClient.get('/credentials/', { params });
     return response.data;
   },
+
+  /**
+   * Revoke an active credential on the blockchain.
+   * Calls POST /api/v1/credentials/{id}/revoke/
+   *
+   * @param {string} credentialId - Credential UUID
+   * @param {string} reason - Required justification for revocation
+   * @returns {Promise<{id: string, status: string, tx_hash: string}>}
+   */
+  async revoke(credentialId, reason) {
+    const trimmedId = credentialId?.trim();
+    const response = await apiClient.post(`/credentials/${trimmedId}/revoke/`, {
+      reason,
+    });
+    return response.data;
+  },
 };
 
 export default credentialService;

@@ -22,6 +22,8 @@ class VerifyCredentialResponseSerializer(serializers.Serializer):
     # Per Open Question #1: if issuer's authorization was since revoked,
     # include an explicit warning rather than silently marking the credential INVALID.
     issuer_status_warning = serializers.CharField(required=False, allow_null=True)
+    revocation_reason = serializers.CharField(required=False, allow_null=True)
+    revoked_at = serializers.DateTimeField(required=False, allow_null=True)
 
 
 class VerifyUploadRequestSerializer(serializers.Serializer):

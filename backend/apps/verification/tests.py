@@ -9,18 +9,19 @@ Test strategy:
 
 import hashlib
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from io import BytesIO
 from unittest.mock import patch, MagicMock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.accounts.models import User, UserRole
-from apps.credentials.models import Credential, CredentialStatus
+from apps.credentials.models import Credential, CredentialStatus, CredentialShare
 from apps.credentials.services import compute_document_hash
 from apps.institutions.models import (
     Institution,
@@ -562,3 +563,184 @@ class VerificationRecordModelTests(TestCase):
         )
         self.assertIsNone(record.credential)
         self.assertEqual(record.result, VerificationResult.NOT_FOUND)
+
+
+@override_settings(REST_FRAMEWORK={**{
+    'DEFAULT_AUTHENTICATION_CLASSES': ('rest_framework_simplejwt.authentication.JWTAuthentication',),
+    'DEFAULT_PERMISSION_CLASSES': ('rest_framework.permissions.IsAuthenticated',),
+    'EXCEPTION_HANDLER': 'apps.accounts.exceptions.custom_exception_handler',
+}, **UNLIMITED_THROTTLE})
+class VerifySharedCredentialTests(APITestCase):
+    """
+    Tests for GET /api/v1/verify/shared/{token}/
+    Requirements:
+    6. A valid token returns only the fields in visible_fields. Assert that
+       excluded fields are absent from the response keys, not null or empty.
+    7. A share with expires_at in the past returns 410 and no credential data.
+    8. A nonexistent token returns 404, not 500.
+    9. Each access writes a VerificationRecord.
+    10. A REVOKED credential accessed via share still reports REVOKED, not VALID.
+    """
+
+    def setUp(self):
+        self.student = make_student('shared-student@test.local')
+        self.institution = make_institution()
+        self.issuer_user = User.objects.create_user(
+            email='shared-issuer@test.local',
+            password='Password123!',
+            role=UserRole.ISSUER,
+        )
+        IssuerProfile.objects.create(
+            user=self.issuer_user,
+            institution=self.institution,
+            is_primary_contact=True,
+        )
+
+        self.active_cred = Credential.objects.create(
+            student=self.student,
+            institution=self.institution,
+            credential_type='Degree',
+            title='B.S. in Computer Science',
+            issue_date=date(2025, 5, 20),
+            document_hash=ORIGINAL_HASH,
+            status=CredentialStatus.ACTIVE,
+        )
+
+        # Create as ACTIVE first, then revoke via the real revoke API endpoint
+        self.revoked_cred = Credential.objects.create(
+            student=self.student,
+            institution=self.institution,
+            credential_type='Certificate',
+            title='Data Science Certificate',
+            issue_date=date(2025, 1, 15),
+            document_hash='0x' + 'f' * 64,
+            status=CredentialStatus.ACTIVE,
+        )
+        with patch('apps.blockchain.services.BlockchainService.revoke_credential', return_value='0x' + 'ab' * 32):
+            revoke_resp = self.client.post(
+                f'/api/v1/credentials/{self.revoked_cred.id}/revoke/',
+                {'reason': 'Fraudulent submission'},
+                HTTP_AUTHORIZATION=auth_header(self.issuer_user),
+                format='json',
+            )
+            assert revoke_resp.status_code == status.HTTP_200_OK
+        self.revoked_cred.refresh_from_db()
+
+    @patch('apps.verification.views.BlockchainService.verify_credential')
+    def test_valid_token_returns_only_visible_fields(self, mock_verify):
+        """
+        6. A valid token returns only the fields in visible_fields. Assert that
+           excluded fields are absent from the response keys, not null or empty.
+        """
+        mock_verify.return_value = {
+            'exists': True,
+            'revoked': False,
+            'issuer': self.institution.wallet_address,
+            'document_hash': self.active_cred.document_hash,
+            'issued_on': 1770000000,
+        }
+        share = CredentialShare.objects.create(
+            credential=self.active_cred,
+            share_token='token-valid-selective',
+            visible_fields=['title', 'institution_name'],
+            expires_at=timezone.now() + timedelta(days=5),
+        )
+
+        response = self.client.get(f'/api/v1/verify/shared/{share.share_token}/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        disclosed = response.data.get('disclosed', {})
+        self.assertIn('title', disclosed)
+        self.assertEqual(disclosed['title'], self.active_cred.title)
+        self.assertIn('institution_name', disclosed)
+        self.assertEqual(disclosed['institution_name'], self.institution.name)
+
+        # Assert excluded fields and all PII fields are absent entirely
+        excluded = [
+            'credential_type', 'issue_date', 'issuer_trust_tier',
+            'status', 'document_hash', 'tx_hash', 'ipfs_cid',
+            'email', 'roll_number', 'phone_number', 'date_of_birth', 'wallet_address',
+        ]
+        for field in excluded:
+            self.assertNotIn(
+                field,
+                disclosed,
+                f"Field '{field}' should be absent from disclosed fields",
+            )
+            self.assertNotIn(
+                field,
+                response.data,
+                f"PII/excluded field '{field}' should be absent from response root",
+            )
+
+    def test_expired_share_returns_410_and_no_credential_data(self):
+        """7. A share with expires_at in the past returns 410 and no credential data."""
+        share = CredentialShare.objects.create(
+            credential=self.active_cred,
+            share_token='token-expired',
+            visible_fields=['title', 'institution_name'],
+            expires_at=timezone.now() - timedelta(days=1),
+        )
+
+        response = self.client.get(f'/api/v1/verify/shared/{share.share_token}/')
+        self.assertEqual(response.status_code, status.HTTP_410_GONE)
+        self.assertNotIn('disclosed', response.data)
+        self.assertNotIn('title', response.data)
+
+    def test_nonexistent_token_returns_404(self):
+        """8. A nonexistent token returns 404, not 500."""
+        response = self.client.get('/api/v1/verify/shared/nonexistent-token-404/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    @patch('apps.verification.views.BlockchainService.verify_credential')
+    def test_each_access_writes_verification_record(self, mock_verify):
+        """9. Each access writes a VerificationRecord."""
+        mock_verify.return_value = {
+            'exists': True,
+            'revoked': False,
+            'issuer': self.institution.wallet_address,
+            'document_hash': self.active_cred.document_hash,
+            'issued_on': 1770000000,
+        }
+        share = CredentialShare.objects.create(
+            credential=self.active_cred,
+            share_token='token-audit-test',
+            visible_fields=['title'],
+            expires_at=timezone.now() + timedelta(days=1),
+        )
+
+        initial_count = VerificationRecord.objects.count()
+        response = self.client.get(f'/api/v1/verify/shared/{share.share_token}/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            VerificationRecord.objects.count(),
+            initial_count + 1,
+            "VerificationRecord should be written upon accessing shared credential",
+        )
+
+    @patch('apps.verification.views.BlockchainService.verify_credential')
+    def test_revoked_credential_reports_revoked_not_valid(self, mock_verify):
+        """10. A REVOKED credential accessed via share still reports REVOKED, not VALID."""
+        mock_verify.return_value = {
+            'exists': True,
+            'revoked': True,
+            'issuer': self.institution.wallet_address,
+            'document_hash': self.revoked_cred.document_hash,
+            'issued_on': 1770000000,
+        }
+        share = CredentialShare.objects.create(
+            credential=self.revoked_cred,
+            share_token='token-revoked-share',
+            visible_fields=['title', 'status'],
+            expires_at=timezone.now() + timedelta(days=1),
+        )
+
+        response = self.client.get(f'/api/v1/verify/shared/{share.share_token}/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data.get('result'),
+            VerificationResult.REVOKED,
+            f"Expected result to be REVOKED, got {response.data.get('result')}",
+        )
+        self.assertEqual(response.data['disclosed'].get('status'), CredentialStatus.REVOKED)
+

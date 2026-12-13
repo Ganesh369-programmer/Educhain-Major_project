@@ -145,6 +145,15 @@ All error responses follow: `{ "detail": "human readable message", "code": "MACH
 
 ## Student
 
+### GET /student/profile/
+- Auth: Bearer (STUDENT)
+- Response 200: own `StudentProfile` (`id`, `full_name`, `roll_number`, `date_of_birth`, `wallet_address`, `public_profile_enabled`)
+
+### PATCH /student/profile/
+- Auth: Bearer (STUDENT, own profile)
+- Body: `{ "public_profile_enabled": true | false }`
+- Response 200: updated `StudentProfile`
+
 ### GET /student/credentials/
 - Auth: Bearer (STUDENT)
 - Response 200: list of own credentials
@@ -155,19 +164,30 @@ All error responses follow: `{ "detail": "human readable message", "code": "MACH
 - Response 201: `{ "share_token", "public_url", "qr_code_url" }`
 
 ### GET /student/profile/public/{student_id}/
-- Auth: none (public, only if `public_profile_enabled=true`)
-- Response 200: student's public career profile (name, active credentials marked shareable)
+- Auth: none (public, throttled; returns 404 if `public_profile_enabled=false`)
+- Response 200: `{ "id", "full_name", "credentials": [{ "id", "title", "credential_type", "institution_name", "issuer_trust_tier", "issue_date" }] }` (ACTIVE credentials only; no PII)
 
 ---
 
 ## Recruiter
 
-### GET /recruiter/profile/
+### POST / GET / PATCH /recruiter/profile/
 - Auth: Bearer (RECRUITER)
-- Response 200: recruiter profile
+- Body (POST/PATCH): `{ "company_name", "company_domain" (optional) }`
+- Response 200/201: recruiter profile
+
+### GET /recruiter/candidates/
+- Auth: Bearer (RECRUITER, paginated, throttled)
+- Query params: `q` (optional; matches ACTIVE credential `title` or `institution_name`)
+- Response 200: paginated list of public student profiles (same limited fields as `/student/profile/public/{student_id}/`)
 
 ### GET /recruiter/verify/{credential_id}/
-- Alias of `/verify/{credential_id}/`, logs `verifier` on the `VerificationRecord` when authenticated.
+- Auth: Bearer (RECRUITER)
+- Alias of `/verify/{credential_id}/`, logs `verifier=request.user` on the `VerificationRecord`.
+
+### GET /recruiter/verifications/
+- Auth: Bearer (RECRUITER)
+- Response 200: list of the recruiter's own `VerificationRecord` entries.
 
 ---
 

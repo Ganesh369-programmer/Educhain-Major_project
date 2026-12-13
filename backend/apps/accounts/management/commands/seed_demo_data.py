@@ -18,6 +18,7 @@ from django.utils import timezone
 
 from apps.accounts.models import User, UserRole
 from apps.students.models import StudentProfile
+from apps.recruiters.models import RecruiterProfile
 from apps.institutions.models import Institution, InstitutionStatus, InstitutionType, IssuerProfile
 from apps.credentials.models import Credential, CredentialStatus
 from apps.credentials.services import compute_document_hash, default_ipfs_service
@@ -152,6 +153,10 @@ class Command(BaseCommand):
         sp_count, _ = StudentProfile.objects.filter(user__email__in=DEMO_EMAILS).delete()
         self._info(f"Deleted {sp_count} student profile records")
 
+        # RecruiterProfiles
+        rp_count, _ = RecruiterProfile.objects.filter(user__email__in=DEMO_EMAILS).delete()
+        self._info(f"Deleted {rp_count} recruiter profile records")
+
         # Users
         u_count, _ = User.objects.filter(email__in=DEMO_EMAILS).delete()
         self._info(f"Deleted {u_count} user records")
@@ -201,7 +206,17 @@ class Command(BaseCommand):
         self._heading("Step 2 — Student Profile")
         existing = StudentProfile.objects.filter(user=student_user).first()
         if existing:
-            self._skip(f"StudentProfile for {student_user.email} already exists (id={existing.id})")
+            if not existing.public_profile_enabled:
+                existing.public_profile_enabled = True
+                existing.save(update_fields=["public_profile_enabled", "updated_at"])
+                self._info(
+                    f"Updated StudentProfile {existing.full_name} (id={existing.id}) → public_profile_enabled=True"
+                )
+            else:
+                self._skip(
+                    f"StudentProfile for {student_user.email} already exists "
+                    f"(id={existing.id}, public_profile_enabled=True)"
+                )
             return existing
 
         profile = StudentProfile.objects.create(
@@ -209,8 +224,36 @@ class Command(BaseCommand):
             full_name="Alice Student",
             roll_number="STU-2026-001",
             date_of_birth=date(2004, 3, 15),
+            public_profile_enabled=True,
         )
-        self._info(f"Created StudentProfile: {profile.full_name} (id={profile.id})")
+        self._info(
+            f"Created StudentProfile: {profile.full_name} "
+            f"(id={profile.id}, public_profile_enabled=True)"
+        )
+        return profile
+
+    # ------------------------------------------------------------------
+    # Step 2b: RecruiterProfile
+    # ------------------------------------------------------------------
+    def _create_recruiter_profile(self, recruiter_user: User) -> RecruiterProfile:
+        self._heading("Step 2b — Recruiter Profile")
+        existing = RecruiterProfile.objects.filter(user=recruiter_user).first()
+        if existing:
+            self._skip(
+                f"RecruiterProfile for {recruiter_user.email} already exists "
+                f"(company={existing.company_name}, id={existing.id})"
+            )
+            return existing
+
+        profile = RecruiterProfile.objects.create(
+            user=recruiter_user,
+            company_name="TechCorp Solutions",
+            company_domain="company.com",
+        )
+        self._info(
+            f"Created RecruiterProfile: {profile.company_name} "
+            f"({profile.company_domain}, id={profile.id})"
+        )
         return profile
 
     # ------------------------------------------------------------------
@@ -567,6 +610,10 @@ class Command(BaseCommand):
         # Step 2: Student profile
         student_user = users["student1@educhain.local"]
         student_profile = self._create_student_profile(student_user)
+
+        # Step 2b: Recruiter profile
+        recruiter_user = users["recruiter1@company.com"]
+        self._create_recruiter_profile(recruiter_user)
 
         # Step 3: Institution for issuer1
         issuer1_user = users["issuer1@stateu.edu"]

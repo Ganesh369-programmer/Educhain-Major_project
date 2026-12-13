@@ -37,3 +37,40 @@ Decisions that were ambiguous in the original requirements and were resolved wit
 **Question:** Should Admin-initiated revocation (overriding a normal issuer) require a mandatory, recorded reason, distinct from an issuer's own revocation reason?
 
 **Default used:** Yes — mandatory reason field, logged distinctly, since this is a higher-trust override action (see `SECURITY.md` audit logging).
+
+## 7. Public Career Profile — Profile-Level Toggle vs. Per-Credential Visibility
+
+**Question:** When a student enables their public career profile (`public_profile_enabled=True`), should all `ACTIVE` credentials automatically appear on the public profile, or should the student be able to pick individually which credentials are visible to recruiters (while keeping others hidden unless shared via a `CredentialShare` link)?
+
+**Default used:** Profile-level toggle only for Phase 13 (`StudentProfile.public_profile_enabled`, default `False`). When enabled, all `ACTIVE` credentials are visible (excluding `REVOKED`, `PENDING`, and all PII). Revisit if students need granular per-credential public visibility controls.
+
+## 8. Recruiter Candidate Search Scope
+
+**Question:** Should `GET /api/v1/recruiter/candidates/?q=` match only credential `title` and `institution_name`, or should it also search student `full_name` or `credential_type`?
+
+**Default used:** Matches `credential.title` and `institution.name` only (across `ACTIVE` credentials on profiles with `public_profile_enabled=True`), keeping search focused on verified skills and institutions rather than name lookup.
+
+
+
+## Q: Email verification for claiming credentials
+Claiming an unclaimed credential needs proof the student owns the email. Options: (a) send a 6-digit code by email (needs SMTP, can use console backend for demo), (b) trust the email typed at signup (weak, demo only).
+Current decision: use (a) with Django console email backend for the demo. Mark (b) as NOT allowed.
+
+## Q: Follow feature - DECIDED
+Simple one-way follow is in the MVP. Feed has "Following" and "Everyone" tabs.
+
+## Q: How is the Drift Gallery built? - ANSWERED
+Plain React + CSS 3D + requestAnimationFrame (no Three.js). Reviewed from the zip. Integration plan is in docs/DRIFT_GALLERY_INTEGRATION.md.
+
+## Q: SWAYAM-NPTEL stuck approval - SOLVED
+Cause was a status edited outside the approve API. Rule stays: approve only through the real API.
+
+## Q: Background job approach for bulk issuance
+Recommended: thread/management-command worker with DB job state (simple). Celery only if the viva needs scalability talk.
+
+## Q: Max rows and chunk size
+Defaults: 500 rows per upload, 50 per blockchain transaction. Test gas on Ganache and adjust.
+
+## Q: Should REVOKED credentials stay visible in old posts?
+Current decision: yes, card changes to REVOKED (shows honesty of the system). Cannot be newly shared once revoked.
+

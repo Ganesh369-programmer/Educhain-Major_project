@@ -73,15 +73,38 @@ Each phase lists objective, features, and work by layer. Phases are meant to be 
 - **Backend:** `recruiters` app, public profile endpoint respecting `public_profile_enabled`.
 - **Frontend:** recruiter dashboard, public profile page.
 
-## Phase 14 — Security Hardening
-- **Objective:** close gaps before demo/deployment.
-- **Backend:** rate limiting on auth/verification endpoints, review all permission classes against `USER_ROLES_AND_PERMISSIONS.md`, secret/env audit.
-- **Blockchain:** re-check access-control modifiers, consider a testnet audit checklist.
+## Phase 14 - Admin portal (do this first)
+Approve/reject institutions and companies from a React admin page. Show on-chain whitelist badge. Make status fields read-only in Django admin.
+Agent: Trae or Antigravity (touches approval flow, so review carefully).
 
-## Phase 15 — Testing and Deployment (Demo Readiness)
-- **Objective:** stable, demoable build.
-- **All layers:** run full test suites, fix regressions, prepare seed/demo data (a few pre-approved institutions, sample credentials) for a reliable live demo.
-- **Docs:** final pass to make sure `docs/` matches the actual implementation (see `DEVELOPMENT_RULES.md` rule 17).
+## Phase 15 - Bulk certificate issuance (see docs/BULK_ISSUANCE.md)
+Why before social: it makes real certificates exist in bulk and adds claimed/unclaimed credentials that the social feature needs.
+
+| Step | Work | Agent |
+|---|---|---|
+| B1 | Template upload + drag-and-drop field editor | Trae |
+| B2 | Excel validation + preview of first 3 certificates | Trae |
+| B3 | Unclaimed credentials + claim on signup | Antigravity |
+| B4 | Chunked bulk issuance job (batchIssueCredentials) | Antigravity |
+| B5 | Frontend wizard, progress, report, ZIP | Trae (build only) |
+| B6 | Hardening, limits, cleanup, full tests | Trae |
+
+## Phase 16 - Social network (see docs/SOCIAL_NETWORK.md)
+
+| Step | Work | Agent |
+|---|---|---|
+| S1 | Backend: posts, images, public feed | Trae |
+| S2 | Likes, comments, reports, rate limits, moderation | Trae |
+| S3 | Share verified credential card (live status) | Antigravity |
+| S4 | Frontend Feed page + composer | Trae (build only) |
+| S5 | Social profile + "Share to feed" button | Trae (build only) |
+| S6 | Explore page using Drift Gallery | Trae (build only) |
+| S7 | Admin reports tab + hardening | Trae |
+
+Order: 14 -> 15 (B1..B6) -> 16 (S1..S7). S3 needs B3 first.
+
+## Future versions (not in this project)
+Video posts, job postings, notifications, direct messages, email delivery of certificates, batch revocation, SIWE wallet ownership proof.
 
 ## Dependency Summary
 

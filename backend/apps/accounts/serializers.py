@@ -1,5 +1,5 @@
 from django.contrib.auth.password_validation import validate_password
-from rest_framework import serializers
+from rest_framework import exceptions, serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 from apps.accounts.models import User, UserRole
@@ -51,6 +51,7 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
     """
     Custom login serializer that adds role and user_id claims to JWT tokens
     and returns { access, refresh, role } per API_SPECIFICATION.md.
+    Provides condition-specific error messages on authentication failure.
     """
     @classmethod
     def get_token(cls, user):
@@ -61,6 +62,30 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         return token
 
     def validate(self, attrs):
+        email = attrs.get('email') or attrs.get(self.username_field)
+        password = attrs.get('password')
+
+        if email and password:
+            normalized_email = email.lower().strip()
+            user = User.objects.filter(email__iexact=normalized_email).first()
+            if not user:
+                raise exceptions.AuthenticationFailed(
+                    "No account found with this email address.",
+                    code="user_not_found"
+                )
+            if not user.is_active:
+                raise exceptions.AuthenticationFailed(
+                    "This account is inactive. Please contact an administrator.",
+                    code="account_inactive"
+                )
+            if not user.check_password(password):
+                raise exceptions.AuthenticationFailed(
+                    "Incorrect password. Please check your password and try again.",
+                    code="incorrect_password"
+                )
+            # Use exact registered email for authentication
+            attrs[self.username_field] = user.email
+
         data = super().validate(attrs)
         data['role'] = self.user.role
         return data

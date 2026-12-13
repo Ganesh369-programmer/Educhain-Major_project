@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import credentialService from '../services/credentialService';
+import FileUpload from './FileUpload';
 
 /**
  * =============================================================================
@@ -181,7 +182,14 @@ const IssueCredentialModal = ({ isOpen, onClose, institution }) => {
 
       let formattedError = null;
 
-      if (status === 403) {
+      if (status === 409 || code === 'ISSUER_NOT_ONCHAIN_APPROVED') {
+        formattedError = {
+          title: 'Institution Not Whitelisted On-Chain (409)',
+          message:
+            data?.detail ||
+            'This institution is not fully approved on the blockchain. Ask a platform admin to re-approve it.',
+        };
+      } else if (status === 403) {
         formattedError = {
           title: 'Permission Denied (403)',
           message:
@@ -550,57 +558,27 @@ const IssueCredentialModal = ({ isOpen, onClose, institution }) => {
                   )}
                 </div>
 
-                {/* Document File Upload */}
-                <div className="sm:col-span-2 space-y-1.5">
-                  <label htmlFor="document_file" className="block text-xs font-medium text-slate-300">
-                    Official Certificate / Marksheet File <span className="text-red-400">*</span>
-                  </label>
-                  <div
-                    className={`border-2 border-dashed rounded-xl p-5 text-center transition bg-slate-950 ${
-                      fieldErrors.document
-                        ? 'border-red-500 bg-red-950/20'
-                        : documentFile
-                        ? 'border-emerald-600/60 bg-emerald-950/10'
-                        : 'border-slate-800 hover:border-slate-700'
-                    }`}
-                  >
-                    <input
-                      id="document_file"
-                      name="document_file"
-                      type="file"
-                      onChange={handleFileChange}
-                      accept=".pdf,.png,.jpg,.jpeg"
-                      className="hidden"
-                    />
-                    <label
-                      htmlFor="document_file"
-                      className="cursor-pointer flex flex-col items-center justify-center space-y-1.5"
-                    >
-                      <div className="text-2xl">{documentFile ? '📄' : '📤'}</div>
-                      {documentFile ? (
-                        <div>
-                          <p className="text-sm font-semibold text-emerald-300">
-                            {documentFile.name}
-                          </p>
-                          <p className="text-xs text-slate-400 mt-0.5">
-                            {(documentFile.size / 1024).toFixed(1)} KB — Click to choose different file
-                          </p>
-                        </div>
-                      ) : (
-                        <div>
-                          <p className="text-xs sm:text-sm font-medium text-indigo-400 hover:text-indigo-300">
-                            Click to browse certificate document (PDF, PNG, JPG)
-                          </p>
-                          <p className="text-[11px] text-slate-500 mt-0.5">
-                            Its SHA-256 hash will be permanently anchored to the blockchain.
-                          </p>
-                        </div>
-                      )}
-                    </label>
-                  </div>
-                  {fieldErrors.document && (
-                    <p className="text-xs text-red-400 mt-1">{fieldErrors.document}</p>
-                  )}
+                {/* Document File Upload with Drag & Drop */}
+                <div className="sm:col-span-2">
+                  <FileUpload
+                    id="document_file"
+                    label={
+                      <span>
+                        Official Certificate / Marksheet File <span className="text-red-400">*</span>
+                      </span>
+                    }
+                    hint="Drag & drop certificate document (PDF, PNG, JPG), or click to browse. Its SHA-256 hash will be permanently anchored to the blockchain."
+                    accept=".pdf,.png,.jpg,.jpeg"
+                    file={documentFile}
+                    onChange={(file) => {
+                      setDocumentFile(file);
+                      if (fieldErrors.document) {
+                        setFieldErrors((prev) => ({ ...prev, document: null }));
+                      }
+                      if (apiError) setApiError(null);
+                    }}
+                    error={fieldErrors.document}
+                  />
                 </div>
               </div>
 

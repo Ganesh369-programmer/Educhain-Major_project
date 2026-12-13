@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import verificationService from '../services/verificationService';
 import { useAuth } from '../hooks/useAuth';
+import FileUpload from '../components/FileUpload';
 
 /**
  * =============================================================================
@@ -28,52 +29,34 @@ import { useAuth } from '../hooks/useAuth';
 const VerifyCredential = () => {
   // Check if current user is logged in (used only for header navigation shortcuts)
   const { isAuthenticated } = useAuth();
+  const [searchParams] = useSearchParams();
 
   // Active tab: 'id' for direct UUID verification, 'upload' for document hash comparison
   const [activeTab, setActiveTab] = useState('id');
 
-  // Input states
-  const [credentialId, setCredentialId] = useState('');
+  // Input states - prefill from query parameter ?credential_id= or ?id= if provided
+  const initialId = searchParams.get('credential_id') || searchParams.get('id') || '';
+  const [credentialId, setCredentialId] = useState(initialId);
+
+  // Sync state if query parameter changes
+  useEffect(() => {
+    const paramId = searchParams.get('credential_id') || searchParams.get('id');
+    if (paramId) {
+      setCredentialId(paramId);
+      setActiveTab('id');
+    }
+  }, [searchParams]);
   const [selectedFile, setSelectedFile] = useState(null);
-  const [dragActive, setDragActive] = useState(false);
 
   // Verification results & request lifecycle states
   const [result, setResult] = useState(null); // API response object
   const [isVerifying, setIsVerifying] = useState(false);
   const [errorMessage, setErrorMessage] = useState(null);
 
-
   // Reset results when user changes inputs
   const handleIdChange = (e) => {
     setCredentialId(e.target.value);
     if (errorMessage) setErrorMessage(null);
-  };
-
-  const handleFileChange = (e) => {
-    if (e.target.files && e.target.files[0]) {
-      setSelectedFile(e.target.files[0]);
-      if (errorMessage) setErrorMessage(null);
-    }
-  };
-
-  const handleDrag = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.type === 'dragenter' || e.type === 'dragover') {
-      setDragActive(true);
-    } else if (e.type === 'dragleave') {
-      setDragActive(false);
-    }
-  };
-
-  const handleDrop = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragActive(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      setSelectedFile(e.dataTransfer.files[0]);
-      if (errorMessage) setErrorMessage(null);
-    }
   };
 
   /**
@@ -315,52 +298,17 @@ const VerifyCredential = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                    Original Credential Document
-                  </label>
-                  <div
-                    onDragEnter={handleDrag}
-                    onDragLeave={handleDrag}
-                    onDragOver={handleDrag}
-                    onDrop={handleDrop}
-                    className={`relative border-2 border-dashed rounded-xl p-6 text-center transition cursor-pointer ${
-                      dragActive
-                        ? 'border-indigo-400 bg-indigo-950/30'
-                        : selectedFile
-                        ? 'border-emerald-500/60 bg-emerald-950/20'
-                        : 'border-slate-700 bg-slate-800/40 hover:border-slate-600 hover:bg-slate-800/70'
-                    }`}
-                  >
-                    <input
-                      type="file"
-                      id="doc-upload"
-                      onChange={handleFileChange}
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                    />
-                    <div className="flex flex-col items-center justify-center space-y-2">
-                      <span className="text-3xl">{selectedFile ? '📄' : '☁️'}</span>
-                      {selectedFile ? (
-                        <div>
-                          <p className="text-sm font-semibold text-emerald-300">
-                            {selectedFile.name}
-                          </p>
-                          <p className="text-xs text-slate-400">
-                            {(selectedFile.size / 1024).toFixed(1)} KB — Ready to compute SHA-256 hash
-                          </p>
-                        </div>
-                      ) : (
-                        <div>
-                          <p className="text-sm font-medium text-slate-200">
-                            Drag & drop the credential file here, or{' '}
-                            <span className="text-indigo-400 underline">browse</span>
-                          </p>
-                          <p className="text-xs text-slate-500 mt-1">
-                            Accepts PDF, image, or certificate files
-                          </p>
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                  <FileUpload
+                    id="doc-upload"
+                    label="Original Credential Document"
+                    hint="Drag & drop PDF, PNG, JPG, or certificate file here to verify cryptographic hash against blockchain"
+                    accept=".pdf,.png,.jpg,.jpeg"
+                    file={selectedFile}
+                    onChange={(file) => {
+                      setSelectedFile(file);
+                      if (errorMessage) setErrorMessage(null);
+                    }}
+                  />
                 </div>
 
                 <button
@@ -538,6 +486,22 @@ const VerifyCredential = () => {
                     <span className="text-xs text-slate-400 uppercase tracking-wider block">Revocation Status</span>
                     <span className="text-red-400 font-semibold mt-0.5 block">REVOKED ON-CHAIN</span>
                   </div>
+
+                  {result.revocation_reason && (
+                    <div className="sm:col-span-2 p-3.5 rounded-xl bg-red-950/40 border border-red-800/60">
+                      <span className="text-xs text-red-300 uppercase tracking-wider block font-semibold">
+                        Official Revocation Reason
+                      </span>
+                      <p className="text-red-200 font-mono mt-1 text-xs sm:text-sm">
+                        {result.revocation_reason}
+                      </p>
+                      {result.revoked_at && (
+                        <p className="text-slate-400 text-[11px] mt-1.5">
+                          Revocation recorded: {new Date(result.revoked_at).toLocaleString()}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

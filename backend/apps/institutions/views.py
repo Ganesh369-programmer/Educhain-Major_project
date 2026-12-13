@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied, NotFound, APIException
 
 from apps.accounts.models import UserRole
+from apps.blockchain.exceptions import BlockchainError
 from apps.blockchain.services import BlockchainService
 from apps.institutions.models import Institution, InstitutionStatus, IssuerProfile
 from apps.institutions.serializers import (
@@ -171,3 +172,43 @@ class RejectInstitutionView(generics.GenericAPIView):
             "id": str(institution.id),
             "status": institution.status,
         }, status=status.HTTP_200_OK)
+
+
+class IssuerWalletStatusView(generics.GenericAPIView):
+    """
+    GET /api/v1/issuers/{institution_id}/wallet/
+
+    Auth: ADMIN or the institution's own ISSUER user.
+    Returns { "wallet_address", "is_whitelisted_onchain" } by querying the smart
+    contract directly via BlockchainService.is_authorized_issuer().
+
+    Why the on-chain status is checked separately from the database `status`:
+    Database `status=APPROVED` only reflects an off-chain record. If an institution
+    was marked APPROVED directly in the database or Django admin without calling
+    `approveIssuer()` on-chain, the smart contract will still reject every
+    `issueCredential()` call. Querying the contract directly reveals that mismatch.
+    """
+    permission_classes = [IsAdminOrOwnInstitution]
+
+    def get(self, request, institution_id):
+        try:
+            institution = Institution.objects.get(pk=institution_id)
+        except (Institution.DoesNotExist, ValueError):
+            raise NotFound({"detail": "Institution not found.", "code": "NOT_FOUND"})
+
+        self.check_object_permissions(request, institution)
+
+        try:
+            is_whitelisted = BlockchainService.is_authorized_issuer(institution.wallet_address)
+        except BlockchainError:
+            raise
+        except Exception as exc:
+            raise BlockchainError(f"Failed to query on-chain issuer whitelist: {exc}")
+
+        return Response(
+            {
+                "wallet_address": institution.wallet_address,
+                "is_whitelisted_onchain": bool(is_whitelisted),
+            },
+            status=status.HTTP_200_OK,
+        )

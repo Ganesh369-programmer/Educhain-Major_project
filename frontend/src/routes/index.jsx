@@ -7,6 +7,13 @@ import Dashboard from '../pages/Dashboard';
 import VerifyCredential from '../pages/VerifyCredential';
 import InstitutionRegister from '../pages/InstitutionRegister';
 import InstitutionDashboard from '../pages/InstitutionDashboard';
+import InstitutionTemplates from '../pages/InstitutionTemplates';
+import StudentDashboard from '../pages/StudentDashboard';
+import SharedCredentialView from '../pages/SharedCredentialView';
+import RecruiterDashboard from '../pages/RecruiterDashboard';
+import RecruiterProfileSetup from '../pages/RecruiterProfileSetup';
+import PublicStudentProfile from '../pages/PublicStudentProfile';
+import AdminDashboard from '../pages/AdminDashboard';
 
 export const AppRoutes = () => {
   return (
@@ -15,6 +22,10 @@ export const AppRoutes = () => {
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/verify" element={<VerifyCredential />} />
+      {/* Public shared credential view — no auth required */}
+      <Route path="/verify/shared/:token" element={<SharedCredentialView />} />
+      {/* Public student career profile — no auth required */}
+      <Route path="/profile/:studentId" element={<PublicStudentProfile />} />
 
       {/* Protected Dashboard Route */}
       <Route
@@ -22,6 +33,16 @@ export const AppRoutes = () => {
         element={
           <ProtectedRoute>
             <Dashboard />
+          </ProtectedRoute>
+        }
+      />
+
+      {/* Protected Student Routes (STUDENT Role Only) */}
+      <Route
+        path="/student/dashboard"
+        element={
+          <ProtectedRoute allowedRoles={['STUDENT']}>
+            <StudentDashboard />
           </ProtectedRoute>
         }
       />
@@ -40,6 +61,42 @@ export const AppRoutes = () => {
         element={
           <ProtectedRoute allowedRoles={['ISSUER']}>
             <InstitutionDashboard />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/institution/templates"
+        element={
+          <ProtectedRoute allowedRoles={['ISSUER']}>
+            <InstitutionTemplates />
+          </ProtectedRoute>
+        }
+      />
+
+      {/* Protected Recruiter Routes (RECRUITER Role Only) */}
+      <Route
+        path="/recruiter/setup"
+        element={
+          <ProtectedRoute allowedRoles={['RECRUITER']}>
+            <RecruiterProfileSetup />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/recruiter/dashboard"
+        element={
+          <ProtectedRoute allowedRoles={['RECRUITER']}>
+            <RecruiterDashboard />
+          </ProtectedRoute>
+        }
+      />
+
+      {/* Protected Admin Routes (ADMIN Role Only) */}
+      <Route
+        path="/admin/dashboard"
+        element={
+          <ProtectedRoute allowedRoles={['ADMIN']}>
+            <AdminDashboard />
           </ProtectedRoute>
         }
       />

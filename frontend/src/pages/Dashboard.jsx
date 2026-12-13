@@ -141,6 +141,75 @@ const Dashboard = () => {
           </div>
         )}
 
+        {/* Quick Shortcut for STUDENT Role */}
+        {userRole === 'STUDENT' && (
+          <div className="bg-emerald-950/40 border border-emerald-800/80 rounded-2xl p-6 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center space-x-4">
+              <div className="w-12 h-12 rounded-xl bg-emerald-900/60 border border-emerald-700/60 flex items-center justify-center text-emerald-300 text-2xl shrink-0">
+                🎓
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-white">Student Credential Portfolio</h2>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  View, inspect cryptographic hashes, and verify all your issued academic credentials.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/student/dashboard"
+              className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl shadow-lg shadow-emerald-600/30 transition text-center shrink-0"
+            >
+              Go to Student Dashboard →
+            </Link>
+          </div>
+        )}
+
+        {/* Quick Shortcut for RECRUITER Role */}
+        {userRole === 'RECRUITER' && (
+          <div className="bg-amber-950/40 border border-amber-800/80 rounded-2xl p-6 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center space-x-4">
+              <div className="w-12 h-12 rounded-xl bg-amber-900/60 border border-amber-700/60 flex items-center justify-center text-amber-300 text-2xl shrink-0">
+                💼
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-white">Recruiter &amp; Candidate Portal</h2>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  Search public student profiles, verify credentials on-chain, and review your verification audit log.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/recruiter/dashboard"
+              className="px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold rounded-xl shadow-lg shadow-amber-600/30 transition text-center shrink-0"
+            >
+              Go to Recruiter Dashboard →
+            </Link>
+          </div>
+        )}
+
+        {/* Quick Shortcut for ADMIN Role */}
+        {userRole === 'ADMIN' && (
+          <div className="bg-purple-950/40 border border-purple-800/80 rounded-2xl p-6 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center space-x-4">
+              <div className="w-12 h-12 rounded-xl bg-purple-900/60 border border-purple-700/60 flex items-center justify-center text-purple-300 text-2xl shrink-0">
+                🛡️
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-white">Platform Admin Portal</h2>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  Review pending institution KYC applications, whitelist issuers on-chain, and audit wallet status.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/admin/dashboard"
+              className="px-5 py-2.5 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold rounded-xl shadow-lg shadow-purple-600/30 transition text-center shrink-0"
+            >
+              Go to Admin Dashboard →
+            </Link>
+          </div>
+        )}
+
         {/* Auth Details & Diagnostic Card */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* Session Overview */}

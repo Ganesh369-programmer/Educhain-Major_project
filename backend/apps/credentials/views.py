@@ -17,7 +17,7 @@ from datetime import datetime
 from django.core.cache import cache
 from django.utils import timezone
 from rest_framework import generics, permissions, status
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError, APIException
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.response import Response
 
@@ -33,6 +33,7 @@ from apps.credentials.serializers import (
     CredentialSerializer,
     CredentialIssueRequestSerializer,
     BatchIssueRequestSerializer,
+    RevokeCredentialSerializer,
 )
 from apps.blockchain.services import BlockchainService
 
@@ -64,6 +65,25 @@ def resolve_student(student_email=None, student_id=None, student=None):
             )
             return profile
 
+    return None
+
+
+def _ensure_issuer_onchain_ready(institution):
+    """
+    Verifies BEFORE hashing, storing, or creating any Credential row that the
+    institution has a custodial signing key AND is whitelisted on-chain.
+    Returns a 409 Response if not ready, or None if ready.
+    """
+    if not institution.encrypted_private_key or not BlockchainService.is_authorized_issuer(
+        institution.wallet_address
+    ):
+        return Response(
+            {
+                "detail": "This institution is not fully approved on the blockchain. Ask a platform admin to re-approve it.",
+                "code": "ISSUER_NOT_ONCHAIN_APPROVED",
+            },
+            status=status.HTTP_409_CONFLICT,
+        )
     return None
 
 
@@ -130,6 +150,11 @@ class IssueCredentialView(generics.GenericAPIView):
                 "detail": f"Institution is not approved for credential issuance (status={institution.status}).",
                 "code": "FORBIDDEN",
             })
+
+        # 2b. Check on-chain readiness BEFORE hashing, storing, or creating any Credential row
+        not_ready_resp = _ensure_issuer_onchain_ready(institution)
+        if not_ready_resp is not None:
+            return not_ready_resp
 
         # 3. Payload validation
         serializer = self.get_serializer(data=request.data)
@@ -207,9 +232,10 @@ class IssueCredentialView(generics.GenericAPIView):
                 related_object_id=credential.id,
             )
         except Exception as exc:
-            # If the blockchain transaction fails or reverts, the Credential row
-            # MUST remain PENDING — it is NEVER falsely marked ACTIVE.
+            # The transaction never reached the chain, so remove the PENDING row
+            # to avoid blocking re-uploads with a duplicate document_hash error.
             logger.error("Blockchain issuance transaction failed for Credential %s: %s", credential.id, exc)
+            credential.delete()
             raise
 
         # =====================================================================
@@ -269,6 +295,10 @@ class IssueBatchCredentialView(generics.GenericAPIView):
                 "detail": f"Institution is not approved for credential issuance (status={institution.status}).",
                 "code": "FORBIDDEN",
             })
+
+        not_ready_resp = _ensure_issuer_onchain_ready(institution)
+        if not_ready_resp is not None:
+            return not_ready_resp
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -397,7 +427,10 @@ class IssueBatchCredentialView(generics.GenericAPIView):
                     c.save(update_fields=['status', 'tx_hash', 'updated_at'])
             except Exception as exc:
                 logger.error("Batch issuance on-chain call failed: %s", exc)
-                # Keep valid_records in PENDING status, record batch failure
+                # Delete PENDING rows because they never reached the chain,
+                # allowing the same files to be retried cleanly.
+                Credential.objects.filter(id__in=[c.id for c in valid_records]).delete()
+                valid_records = []
                 failures.append({
                     "row": "all_valid_rows",
                     "reason": f"Blockchain transaction failed: {exc}",
@@ -507,3 +540,131 @@ class CredentialDetailView(generics.RetrieveAPIView):
             return obj
 
         raise PermissionDenied("You do not have permission to view this credential.")
+
+
+class ConflictError(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "State conflict."
+    default_code = "CONFLICT"
+
+
+class RevokeCredentialView(generics.GenericAPIView):
+    """
+    POST /api/v1/credentials/{id}/revoke/
+
+    Revokes an active credential on the blockchain and updates off-chain state.
+
+    --------------------------------------------------------------------------
+    WHY REVOCATION IS STRICTLY ONE-WAY (NO UN-REVOKE):
+    --------------------------------------------------------------------------
+    In blockchain-anchored credential systems, immutability is the core security
+    property. The smart contract transitions a credential from active to revoked
+    by setting `revoked = true` and recording `revokedOn = block.timestamp`.
+    
+    Allowing an "un-revoke" or re-activation would create severe integrity risks:
+    1. Fraud / Replay: A compromised or coerced issuer could toggle credentials
+       on and off, destroying third-party trust in the verification engine.
+    2. Verification Ambiguity: Employers/verifiers who cached a "REVOKED" status
+       could be misled if a credential was later silently reinstated.
+    3. Legal/Disciplinary Finality: In academic governance, revocation represents
+       a terminal administrative ruling (e.g. plagiarism, fraud, expulsion). If
+       a student legitimately rectifies an academic issue or earns a new degree,
+       the institution must issue a FRESH credential with a new document hash,
+       new UUID, and new cryptographic timestamp.
+
+    --------------------------------------------------------------------------
+    WHY THE DB STATUS ONLY CHANGES AFTER THE CHAIN CONFIRMS:
+    --------------------------------------------------------------------------
+    The blockchain ledger is the immutable single source of truth for revocation
+    status. If the database marked the credential `REVOKED` before on-chain confirmation:
+    1. A transaction revert (e.g. out of gas, node partition, RPC timeout) would leave
+       the database saying `REVOKED` while the smart contract and public `/verify`
+       endpoint report `VALID` (or vice-versa), causing fatal ledger-database desynchronization.
+    2. Therefore, the database status MUST remain `ACTIVE` if the on-chain call fails,
+       and return HTTP 502 BLOCKCHAIN_ERROR so the client knows no state change occurred.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+    serializer_class = RevokeCredentialSerializer
+
+    def post(self, request, id, *args, **kwargs):
+        user = request.user
+
+        # 1. Fetch credential
+        try:
+            credential = Credential.objects.select_related('institution').get(pk=id)
+        except (Credential.DoesNotExist, ValueError):
+            raise NotFound({"detail": "Credential not found.", "code": "NOT_FOUND"})
+
+        # 2. Check current status - 409 if already REVOKED
+        if credential.status == CredentialStatus.REVOKED:
+            raise ConflictError({
+                "detail": "Credential has already been revoked.",
+                "code": "CONFLICT",
+            })
+
+        # 3. Authorization check:
+        # ISSUER who issued it (institution must be APPROVED), or ADMIN
+        is_admin = (user.role == UserRole.ADMIN)
+        if not is_admin:
+            if user.role != UserRole.ISSUER:
+                raise PermissionDenied({
+                    "detail": "Only the issuing institution or platform admin can revoke credentials.",
+                    "code": "FORBIDDEN",
+                })
+            
+            # Check if issuer belongs to issuing institution
+            is_owner = IssuerProfile.objects.filter(
+                user=user,
+                institution=credential.institution,
+            ).exists()
+            if not is_owner:
+                raise PermissionDenied({
+                    "detail": "You do not have permission to revoke credentials issued by another institution.",
+                    "code": "FORBIDDEN",
+                })
+
+            # Check if issuing institution is APPROVED
+            if credential.institution.status != InstitutionStatus.APPROVED:
+                raise PermissionDenied({
+                    "detail": "Only approved institutions can revoke credentials.",
+                    "code": "FORBIDDEN",
+                })
+
+        # 4. Validate input body (reason is required and non-empty)
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        reason = serializer.validated_data['reason']
+
+        # 5. Broadcast on-chain transaction
+        try:
+            tx_hash = BlockchainService.revoke_credential(
+                credential_id=credential.id,
+                issuer_wallet_address=credential.institution.wallet_address,
+                related_object_id=credential.id,
+                is_admin_override=is_admin,
+            )
+        except Exception as exc:
+            logger.error("Failed to revoke credential %s on-chain: %s", credential.id, exc)
+            # CRITICAL: If chain call fails, leave credential ACTIVE in DB and return 502
+            return Response(
+                {
+                    "detail": f"Blockchain revocation transaction failed: {exc}",
+                    "code": "BLOCKCHAIN_ERROR",
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        # 6. Only AFTER on-chain confirmation: set status=REVOKED, revoked_at, revocation_reason
+        credential.status = CredentialStatus.REVOKED
+        credential.revoked_at = timezone.now()
+        credential.revocation_reason = reason
+        credential.save(update_fields=['status', 'revoked_at', 'revocation_reason', 'updated_at'])
+
+        return Response(
+            {
+                "id": str(credential.id),
+                "status": credential.status,
+                "tx_hash": tx_hash,
+            },
+            status=status.HTTP_200_OK,
+        )

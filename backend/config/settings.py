@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     'apps.verification',
     'apps.recruiters',
     'apps.blockchain',
+    'apps.bulk_issuance',
 ]
 
 AUTH_USER_MODEL = 'accounts.User'
@@ -135,6 +136,8 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/4.2/howto/static-files/
 
 STATIC_URL = 'static/'
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/4.2/ref/settings/#default-auto-field
@@ -159,6 +162,8 @@ REST_FRAMEWORK = {
         'anon': '100/day',
         'user': '1000/day',
         'verification': '60/minute',
+        'public_profile': '60/minute',
+        'recruiter_search': '60/minute',
     },
 }
 

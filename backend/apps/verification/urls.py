@@ -9,6 +9,7 @@ from apps.verification.views import (
     VerifyCredentialView,
     VerifyUploadView,
     VerificationHistoryView,
+    VerifySharedCredentialView,
 )
 
 urlpatterns = [
@@ -31,5 +32,12 @@ urlpatterns = [
         'history/<uuid:credential_id>/',
         VerificationHistoryView.as_view(),
         name='verify_history',
+    ),
+
+    # Public shared credential view (selective disclosure via share_token)
+    path(
+        'shared/<str:share_token>/',
+        VerifySharedCredentialView.as_view(),
+        name='verify_shared',
     ),
 ]

@@ -138,3 +138,24 @@ CORS_ALLOWED_ORIGINS=
 ## 14. Documentation Index
 
 See `docs/` for: `PROJECT_OVERVIEW.md`, `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_SPECIFICATION.md`, `BLOCKCHAIN_SPECIFICATION.md`, `AUTHENTICATION.md`, `USER_ROLES_AND_PERMISSIONS.md`, `CREDENTIAL_LIFECYCLE.md`, `FRONTEND_GUIDELINES.md`, `BACKEND_GUIDELINES.md`, `SECURITY.md`, `DEVELOPMENT_RULES.md`, `FEATURE_ROADMAP.md`, `OPEN_QUESTIONS.md`.
+
+
+
+## New docs to read when working on these features
+
+- Bulk issuance work -> read `docs/BULK_ISSUANCE.md`, `docs/BLOCKCHAIN_SPECIFICATION.md`, `docs/CREDENTIAL_LIFECYCLE.md`, `docs/SECURITY.md`
+- Social network work -> read `docs/SOCIAL_NETWORK.md`, `docs/USER_ROLES_AND_PERMISSIONS.md`, `docs/SECURITY.md`
+
+## Extra rules for these features
+
+1. Bulk issuance: certificates are issued by the institution's custodial wallet in chunks of about 50 using `batchIssueCredentials`. A credential becomes ACTIVE only after the chain receipt is confirmed. Failed chunks must end as FAILED, never left PENDING.
+2. Credentials may be UNCLAIMED (issued by student email before the student has an account). Unclaimed credentials are verifiable but never shown in dashboards or public profiles until claimed with a verified email.
+3. QR codes contain only the verification URL. No personal data.
+4. Uploaded Excel files are deleted after processing. Never log student emails in bulk.
+5. Social network is off-chain only. Nothing about posts, likes or comments goes to the blockchain.
+6. Anyone can READ public posts and verified credential cards. Login is required to post, like, comment, report.
+7. Shared credential cards are computed live from the verification logic. Never store a status copy inside a post.
+8. A student can share only credentials they own and that are ACTIVE.
+9. Moderation (hide post, resolve report) must go through the API with admin role, never Django admin edits.
+10. The 3D Drift Gallery is the `/explore` view only. `/feed` is the main, accessible view. The gallery component receives data as props and never calls the API itself.
+11. Video and job postings are future scope. Do not build them.

@@ -46,6 +46,7 @@ un-tampered.  Every check is logged to VerificationRecord for security auditing.
 
 import logging
 
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.generics import ListAPIView
 from rest_framework.parsers import MultiPartParser, FormParser
@@ -55,7 +56,7 @@ from rest_framework.views import APIView
 
 from apps.blockchain.exceptions import BlockchainError
 from apps.blockchain.services import BlockchainService
-from apps.credentials.models import Credential, CredentialStatus
+from apps.credentials.models import Credential, CredentialStatus, CredentialShare
 from apps.credentials.services import compute_document_hash
 from apps.institutions.models import InstitutionStatus
 from apps.verification.models import VerificationRecord, VerificationResult
@@ -96,6 +97,120 @@ def _log_verification(credential, request, result):
     )
 
 
+def perform_credential_verification(credential_id, request):
+    """
+    Shared credential verification workflow used by both public verification
+    (/verify/{credential_id}/) and authenticated recruiter verification
+    (/recruiter/verify/{credential_id}/).
+
+    Logs every check to VerificationRecord with verifier=request.user when
+    authenticated (e.g., a recruiter), or verifier=None for anonymous public calls.
+    Returns (response_data_dict, http_status).
+    """
+    # ------------------------------------------------------------------
+    # CHECK 1 — EXISTENCE: Does this credential even exist in our database?
+    # Protects against: random / guessed / forged credential IDs.
+    # ------------------------------------------------------------------
+    try:
+        credential = Credential.objects.select_related('institution').get(pk=credential_id)
+    except (Credential.DoesNotExist, ValueError):
+        # Log the failed lookup for abuse monitoring
+        _log_verification(credential=None, request=request, result=VerificationResult.NOT_FOUND)
+        return (
+            VerifyCredentialResponseSerializer({
+                'result': VerificationResult.NOT_FOUND,
+                'credential_id': credential_id,
+            }).data,
+            status.HTTP_200_OK,
+        )
+
+    institution = credential.institution
+
+    # ------------------------------------------------------------------
+    # On-chain query via BlockchainService.verify_credential()
+    # This calls the smart contract's verifyCredential(bytes32) view function.
+    # ------------------------------------------------------------------
+    try:
+        on_chain = BlockchainService.verify_credential(credential.id)
+    except BlockchainError as exc:
+        logger.warning("Blockchain query failed for credential %s: %s", credential_id, exc)
+        # If the chain is unreachable we still return a best-effort DB-only result
+        # with a warning, rather than a 502 — verification should degrade gracefully.
+        on_chain = None
+
+    # ------------------------------------------------------------------
+    # CHECK 2 — ON-CHAIN EXISTENCE: Was this credential actually minted?
+    # Protects against: DB rows that were created locally but never
+    # confirmed on-chain (e.g., a PENDING credential whose tx failed).
+    # ------------------------------------------------------------------
+    if on_chain and not on_chain.get('exists'):
+        _log_verification(credential=credential, request=request, result=VerificationResult.NOT_FOUND)
+        return (
+            VerifyCredentialResponseSerializer({
+                'result': VerificationResult.NOT_FOUND,
+                'credential_id': credential_id,
+            }).data,
+            status.HTTP_200_OK,
+        )
+
+    # ------------------------------------------------------------------
+    # CHECK 3 — REVOCATION: Has this credential been revoked on-chain?
+    # Protects against: using a credential that was legitimately issued
+    # but later invalidated (plagiarism, error, fraud).
+    # ------------------------------------------------------------------
+    if (on_chain and on_chain.get('revoked')) or credential.status == CredentialStatus.REVOKED:
+        _log_verification(credential=credential, request=request, result=VerificationResult.REVOKED)
+        return (
+            VerifyCredentialResponseSerializer({
+                'result': VerificationResult.REVOKED,
+                'credential_id': credential_id,
+                'credential_type': credential.credential_type,
+                'title': credential.title,
+                'institution_name': institution.name,
+                'issue_date': credential.issue_date,
+                'issuer_trust_tier': institution.trust_tier,
+                'revocation_reason': credential.revocation_reason,
+                'revoked_at': credential.revoked_at,
+            }).data,
+            status.HTTP_200_OK,
+        )
+
+    # ------------------------------------------------------------------
+    # CHECK 4 — ISSUER STATUS: Is the issuing institution still approved?
+    # Per Open Question #1: if the issuer has since been de-whitelisted,
+    # we do NOT silently mark past credentials INVALID.  Instead we return
+    # result=VALID with an issuer_status_warning so the verifier can make
+    # an informed judgment.
+    # ------------------------------------------------------------------
+    issuer_warning = None
+    if institution.status != InstitutionStatus.APPROVED:
+        issuer_warning = (
+            f"The issuing institution ({institution.name}) is no longer "
+            f"currently approved (status: {institution.status}). This credential "
+            f"may have been legitimately issued before the institution's "
+            f"authorization was changed."
+        )
+
+    # All checks passed — credential is VALID
+    _log_verification(credential=credential, request=request, result=VerificationResult.VALID)
+    response_data = {
+        'result': VerificationResult.VALID,
+        'credential_id': credential_id,
+        'credential_type': credential.credential_type,
+        'title': credential.title,
+        'institution_name': institution.name,
+        'issue_date': credential.issue_date,
+        'issuer_trust_tier': institution.trust_tier,
+    }
+    if issuer_warning:
+        response_data['issuer_status_warning'] = issuer_warning
+
+    return (
+        VerifyCredentialResponseSerializer(response_data).data,
+        status.HTTP_200_OK,
+    )
+
+
 # ---------------------------------------------------------------------------
 #  GET /api/v1/verify/{credential_id}/
 # ---------------------------------------------------------------------------
@@ -115,106 +230,8 @@ class VerifyCredentialView(APIView):
     throttle_classes = [VerificationRateThrottle]
 
     def get(self, request, credential_id):
-        # ------------------------------------------------------------------
-        # CHECK 1 — EXISTENCE: Does this credential even exist in our database?
-        # Protects against: random / guessed / forged credential IDs.
-        # ------------------------------------------------------------------
-        try:
-            credential = Credential.objects.select_related('institution').get(pk=credential_id)
-        except (Credential.DoesNotExist, ValueError):
-            # Log the failed lookup for abuse monitoring
-            _log_verification(credential=None, request=request, result=VerificationResult.NOT_FOUND)
-            return Response(
-                VerifyCredentialResponseSerializer({
-                    'result': VerificationResult.NOT_FOUND,
-                    'credential_id': credential_id,
-                }).data,
-                status=status.HTTP_200_OK,
-            )
-
-        institution = credential.institution
-
-        # ------------------------------------------------------------------
-        # On-chain query via BlockchainService.verify_credential()
-        # This calls the smart contract's verifyCredential(bytes32) view function.
-        # ------------------------------------------------------------------
-        try:
-            on_chain = BlockchainService.verify_credential(credential.id)
-        except BlockchainError as exc:
-            logger.warning("Blockchain query failed for credential %s: %s", credential_id, exc)
-            # If the chain is unreachable we still return a best-effort DB-only result
-            # with a warning, rather than a 502 — verification should degrade gracefully.
-            on_chain = None
-
-        # ------------------------------------------------------------------
-        # CHECK 2 — ON-CHAIN EXISTENCE: Was this credential actually minted?
-        # Protects against: DB rows that were created locally but never
-        # confirmed on-chain (e.g., a PENDING credential whose tx failed).
-        # ------------------------------------------------------------------
-        if on_chain and not on_chain.get('exists'):
-            _log_verification(credential=credential, request=request, result=VerificationResult.NOT_FOUND)
-            return Response(
-                VerifyCredentialResponseSerializer({
-                    'result': VerificationResult.NOT_FOUND,
-                    'credential_id': credential_id,
-                }).data,
-                status=status.HTTP_200_OK,
-            )
-
-        # ------------------------------------------------------------------
-        # CHECK 3 — REVOCATION: Has this credential been revoked on-chain?
-        # Protects against: using a credential that was legitimately issued
-        # but later invalidated (plagiarism, error, fraud).
-        # ------------------------------------------------------------------
-        if (on_chain and on_chain.get('revoked')) or credential.status == CredentialStatus.REVOKED:
-            _log_verification(credential=credential, request=request, result=VerificationResult.REVOKED)
-            return Response(
-                VerifyCredentialResponseSerializer({
-                    'result': VerificationResult.REVOKED,
-                    'credential_id': credential_id,
-                    'credential_type': credential.credential_type,
-                    'title': credential.title,
-                    'institution_name': institution.name,
-                    'issue_date': credential.issue_date,
-                    'issuer_trust_tier': institution.trust_tier,
-                }).data,
-                status=status.HTTP_200_OK,
-            )
-
-        # ------------------------------------------------------------------
-        # CHECK 4 — ISSUER STATUS: Is the issuing institution still approved?
-        # Per Open Question #1: if the issuer has since been de-whitelisted,
-        # we do NOT silently mark past credentials INVALID.  Instead we return
-        # result=VALID with an issuer_status_warning so the verifier can make
-        # an informed judgment.
-        # ------------------------------------------------------------------
-        issuer_warning = None
-        if institution.status != InstitutionStatus.APPROVED:
-            issuer_warning = (
-                f"The issuing institution ({institution.name}) is no longer "
-                f"currently approved (status: {institution.status}). This credential "
-                f"may have been legitimately issued before the institution's "
-                f"authorization was changed."
-            )
-
-        # All checks passed — credential is VALID
-        _log_verification(credential=credential, request=request, result=VerificationResult.VALID)
-        response_data = {
-            'result': VerificationResult.VALID,
-            'credential_id': credential_id,
-            'credential_type': credential.credential_type,
-            'title': credential.title,
-            'institution_name': institution.name,
-            'issue_date': credential.issue_date,
-            'issuer_trust_tier': institution.trust_tier,
-        }
-        if issuer_warning:
-            response_data['issuer_status_warning'] = issuer_warning
-
-        return Response(
-            VerifyCredentialResponseSerializer(response_data).data,
-            status=status.HTTP_200_OK,
-        )
+        data, http_status = perform_credential_verification(credential_id, request)
+        return Response(data, status=http_status)
 
 
 # ---------------------------------------------------------------------------
@@ -358,3 +375,128 @@ class VerificationHistoryView(ListAPIView):
         return VerificationRecord.objects.filter(
             credential=credential
         ).order_by('-verified_at')
+
+
+# ---------------------------------------------------------------------------
+#  GET /api/v1/verify/shared/{share_token}/
+# ---------------------------------------------------------------------------
+
+# Single source of truth for fields allowed in selective-disclosure shares.
+# Imported by apps/students/views.py so share creation and share verification
+# always enforce the exact same allow-list (never exposing PII).
+ALLOWED_SHARE_FIELDS = (
+    'credential_type',
+    'title',
+    'issue_date',
+    'institution_name',
+    'issuer_trust_tier',
+    'status',
+    'document_hash',
+    'tx_hash',
+    'ipfs_cid',
+)
+
+
+class VerifySharedCredentialView(APIView):
+    """
+    PUBLIC endpoint — no authentication required.
+
+    Resolves a share_token created by a student via POST /student/credentials/{id}/share/.
+    Checks whether the share is still valid (not expired), runs the exact same
+    credential verification logic as /verify/{credential_id}/ (existence, on-chain
+    revocation, issuer status warning, and VerificationRecord audit logging), and
+    returns only the credential fields that the student selected (visible_fields).
+
+    Possible outcomes:
+      - 404  — token doesn't exist
+      - 410  — share has expired (EXPIRED result)
+      - 200  — returns verification result + filtered credential fields
+    """
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [VerificationRateThrottle]
+
+    # The full set of fields we can ever expose from a Credential + Institution.
+    # Adding a new disclosable field means adding it to ALLOWED_SHARE_FIELDS and here.
+    _FIELD_MAP = {
+        'credential_type': lambda c, i: c.credential_type,
+        'title':           lambda c, i: c.title,
+        'issue_date':      lambda c, i: str(c.issue_date),
+        'institution_name': lambda c, i: i.name,
+        'issuer_trust_tier': lambda c, i: i.trust_tier,
+        'status':          lambda c, i: c.status,
+        'document_hash':   lambda c, i: c.document_hash,
+        'tx_hash':         lambda c, i: c.tx_hash,
+        'ipfs_cid':        lambda c, i: c.ipfs_cid,
+    }
+
+    def get(self, request, share_token):
+        # ------------------------------------------------------------------
+        # STEP 1 — Resolve the share token
+        # ------------------------------------------------------------------
+        try:
+            share = (
+                CredentialShare.objects
+                .select_related('credential__institution')
+                .get(share_token=share_token)
+            )
+        except CredentialShare.DoesNotExist:
+            return Response(
+                {'detail': 'Share link not found.', 'code': 'NOT_FOUND'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        credential = share.credential
+        institution = credential.institution
+
+        # ------------------------------------------------------------------
+        # STEP 2 — Expiry check
+        # ------------------------------------------------------------------
+        if share.expires_at and share.expires_at < timezone.now():
+            return Response(
+                {
+                    'result': VerificationResult.EXPIRED,
+                    'detail': 'This share link has expired.',
+                    'code': 'SHARE_EXPIRED',
+                    'expired_at': share.expires_at,
+                },
+                status=status.HTTP_410_GONE,
+            )
+
+        # ------------------------------------------------------------------
+        # STEP 3 — Run full verification (existence, revocation, issuer
+        #          warning) and ALWAYS write a VerificationRecord.
+        # ------------------------------------------------------------------
+        verify_data, _ = perform_credential_verification(credential.id, request)
+
+        # ------------------------------------------------------------------
+        # STEP 4 — Build the filtered field set (selective disclosure)
+        # ------------------------------------------------------------------
+        visible = share.visible_fields or list(self._FIELD_MAP.keys())
+        disclosed = {}
+        for field in visible:
+            extractor = self._FIELD_MAP.get(field)
+            if extractor:
+                disclosed[field] = extractor(credential, institution)
+
+        # Ensure disclosed status reflects on-chain revocation if applicable
+        if 'status' in disclosed and verify_data.get('result') == VerificationResult.REVOKED:
+            disclosed['status'] = CredentialStatus.REVOKED
+
+        response_payload = {
+            'result': verify_data['result'],
+            'credential_id': str(credential.id),
+            'share_token': share_token,
+            'visible_fields': visible,
+            'expires_at': share.expires_at,
+            'created_at': share.created_at,
+            'disclosed': disclosed,
+        }
+        if verify_data.get('issuer_status_warning'):
+            response_payload['issuer_status_warning'] = verify_data['issuer_status_warning']
+        if verify_data.get('revocation_reason'):
+            response_payload['revocation_reason'] = verify_data['revocation_reason']
+        if verify_data.get('revoked_at'):
+            response_payload['revoked_at'] = verify_data['revoked_at']
+
+        return Response(response_payload, status=status.HTTP_200_OK)

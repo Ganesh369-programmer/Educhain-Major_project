@@ -2,7 +2,9 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import institutionService from '../services/institutionService';
+import credentialService from '../services/credentialService';
 import IssueCredentialModal from '../components/IssueCredentialModal';
+import RevokeCredentialModal from '../components/RevokeCredentialModal';
 
 /**
  * =============================================================================
@@ -82,6 +84,24 @@ const STATUS_CONFIG = {
   },
 };
 
+const CREDENTIAL_STATUS_BADGES = {
+  ACTIVE: {
+    label: 'Active',
+    badgeClass: 'bg-emerald-950/70 text-emerald-300 border-emerald-700',
+    dotClass: 'bg-emerald-400',
+  },
+  REVOKED: {
+    label: 'Revoked',
+    badgeClass: 'bg-red-950/70 text-red-300 border-red-700',
+    dotClass: 'bg-red-400',
+  },
+  PENDING: {
+    label: 'Pending',
+    badgeClass: 'bg-amber-950/70 text-amber-300 border-amber-700',
+    dotClass: 'bg-amber-400 animate-pulse',
+  },
+};
+
 const InstitutionDashboard = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -94,6 +114,43 @@ const InstitutionDashboard = () => {
   const [showIssueModal, setShowIssueModal] = useState(false);
   const [isCheckingStatusBeforeOpen, setIsCheckingStatusBeforeOpen] = useState(false);
   const [statusWarning, setStatusWarning] = useState(null);
+
+  // Credentials list states (for APPROVED state)
+  const [credentials, setCredentials] = useState([]);
+  const [isLoadingCredentials, setIsLoadingCredentials] = useState(false);
+  const [credentialsError, setCredentialsError] = useState(null);
+  const [revokingCredential, setRevokingCredential] = useState(null);
+
+  const fetchIssuedCredentials = useCallback(async () => {
+    setIsLoadingCredentials(true);
+    setCredentialsError(null);
+    try {
+      const data = await credentialService.list();
+      setCredentials(Array.isArray(data) ? data : data.results || []);
+    } catch (err) {
+      setCredentialsError(
+        err.response?.data?.detail || 'Failed to load issued credentials.'
+      );
+    } finally {
+      setIsLoadingCredentials(false);
+    }
+  }, []);
+
+  const handleRevokeSuccess = (credentialId, txHash, reason) => {
+    setCredentials((prev) =>
+      prev.map((c) =>
+        c.id === credentialId
+          ? {
+              ...c,
+              status: 'REVOKED',
+              revoked_at: new Date().toISOString(),
+              revocation_reason: reason,
+              tx_hash: txHash,
+            }
+          : c
+      )
+    );
+  };
 
   /**
    * DEFENSIVE SECURITY RE-VERIFICATION:
@@ -160,6 +217,12 @@ const InstitutionDashboard = () => {
   useEffect(() => {
     fetchInstitution();
   }, [fetchInstitution]);
+
+  useEffect(() => {
+    if (institution?.status === 'APPROVED') {
+      fetchIssuedCredentials();
+    }
+  }, [institution?.status, fetchIssuedCredentials]);
 
   if (isLoading) {
     return (
@@ -427,15 +490,203 @@ const InstitutionDashboard = () => {
                 </div>
               </div>
 
-              <button
-                onClick={handleOpenIssueModal}
-                disabled={isCheckingStatusBeforeOpen}
-                className="self-start sm:self-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold rounded-xl shadow-lg shadow-emerald-600/30 transition flex items-center space-x-1.5"
-              >
-                <span>➕</span>
-                <span>Issue New Credential</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+                <Link
+                  to="/institution/templates"
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl shadow-lg shadow-indigo-600/25 transition flex items-center space-x-1.5"
+                >
+                  <span>🖼️</span>
+                  <span>Certificate Templates</span>
+                </Link>
+                <button
+                  onClick={handleOpenIssueModal}
+                  disabled={isCheckingStatusBeforeOpen}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold rounded-xl shadow-lg shadow-emerald-600/30 transition flex items-center space-x-1.5"
+                >
+                  <span>➕</span>
+                  <span>Issue New Credential</span>
+                </button>
+              </div>
             </div>
+          </div>
+        )}
+
+        {/* =====================================================================
+         * ISSUED CREDENTIALS SECTION (APPROVED ISSUERS ONLY)
+         * ===================================================================== */}
+        {status === 'APPROVED' && (
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-xl overflow-hidden space-y-4 p-6 sm:p-8">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800">
+              <div>
+                <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2">
+                  <span>📜</span>
+                  <span>Issued Credentials</span>
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">
+                    {credentials.length}
+                  </span>
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Tamper-proof academic records issued and anchored on-chain by your institution.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={fetchIssuedCredentials}
+                  disabled={isLoadingCredentials}
+                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-lg border border-slate-700 transition flex items-center gap-1.5"
+                >
+                  <span className={isLoadingCredentials ? 'animate-spin' : ''}>↻</span>
+                  <span>Refresh</span>
+                </button>
+                <button
+                  onClick={handleOpenIssueModal}
+                  disabled={isCheckingStatusBeforeOpen}
+                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg shadow-md transition flex items-center gap-1.5"
+                >
+                  <span>➕</span>
+                  <span>Issue New</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Error state */}
+            {credentialsError && (
+              <div className="p-3.5 rounded-xl bg-red-950/50 border border-red-800 text-red-200 text-xs flex items-center justify-between">
+                <span>{credentialsError}</span>
+                <button
+                  onClick={fetchIssuedCredentials}
+                  className="underline hover:text-white"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {/* Loading state */}
+            {isLoadingCredentials && credentials.length === 0 ? (
+              <div className="py-12 text-center space-y-3">
+                <div className="w-8 h-8 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
+                <p className="text-xs text-slate-400">Loading issued credentials from registry...</p>
+              </div>
+            ) : credentials.length === 0 ? (
+              /* Empty state */
+              <div className="py-12 text-center space-y-3">
+                <div className="w-12 h-12 rounded-xl bg-slate-800/80 border border-slate-700 flex items-center justify-center text-2xl mx-auto text-slate-400">
+                  📜
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-semibold text-white">No credentials issued yet</h3>
+                  <p className="text-xs text-slate-400 max-w-sm mx-auto">
+                    Issue your first blockchain-anchored degree or certificate to an enrolled student.
+                  </p>
+                </div>
+                <button
+                  onClick={handleOpenIssueModal}
+                  className="mt-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl shadow-lg transition"
+                >
+                  Issue First Credential
+                </button>
+              </div>
+            ) : (
+              /* Credentials Table */
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs sm:text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      <th className="pb-3 pr-4">Credential Title</th>
+                      <th className="pb-3 px-4">Student</th>
+                      <th className="pb-3 px-4">Type</th>
+                      <th className="pb-3 px-4">Issue Date</th>
+                      <th className="pb-3 px-4">Status</th>
+                      <th className="pb-3 pl-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {credentials.map((cred) => {
+                      const badgeCfg =
+                        CREDENTIAL_STATUS_BADGES[cred.status] ||
+                        CREDENTIAL_STATUS_BADGES.PENDING;
+                      const studentDisplay =
+                        cred.student_name ||
+                        cred.student_email ||
+                        cred.student ||
+                        'Student';
+
+                      return (
+                        <tr
+                          key={cred.id}
+                          className="hover:bg-slate-800/30 transition duration-150"
+                        >
+                          {/* Title + UUID */}
+                          <td className="py-3.5 pr-4">
+                            <span className="font-semibold text-white block">
+                              {cred.title}
+                            </span>
+                            <span
+                              className="font-mono text-[11px] text-slate-500 block truncate max-w-[200px]"
+                              title={cred.id}
+                            >
+                              {cred.id}
+                            </span>
+                          </td>
+
+                          {/* Student */}
+                          <td className="py-3.5 px-4 font-mono text-xs text-slate-300">
+                            {studentDisplay}
+                          </td>
+
+                          {/* Type */}
+                          <td className="py-3.5 px-4">
+                            <span className="inline-block px-2 py-0.5 rounded text-[11px] font-medium bg-slate-800 text-slate-300 border border-slate-700">
+                              {cred.credential_type}
+                            </span>
+                          </td>
+
+                          {/* Issue Date */}
+                          <td className="py-3.5 px-4 text-slate-400 text-xs">
+                            {cred.issue_date || 'N/A'}
+                          </td>
+
+                          {/* Status Badge */}
+                          <td className="py-3.5 px-4">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeCfg.badgeClass}`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${badgeCfg.dotClass}`}
+                              ></span>
+                              <span>{badgeCfg.label}</span>
+                            </span>
+                          </td>
+
+                          {/* Action (Revoke button ONLY on ACTIVE rows) */}
+                          <td className="py-3.5 pl-4 text-right">
+                            {cred.status === 'ACTIVE' ? (
+                              <button
+                                onClick={() => setRevokingCredential(cred)}
+                                className="px-3 py-1 bg-red-950/60 hover:bg-red-900 border border-red-800/80 text-red-300 hover:text-white text-xs font-semibold rounded-lg transition"
+                                title="Permanently revoke this credential on-chain"
+                              >
+                                Revoke
+                              </button>
+                            ) : cred.status === 'REVOKED' ? (
+                              <span className="text-[11px] text-slate-500 italic">
+                                Revoked
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-slate-500">
+                                —
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
 
@@ -579,8 +830,19 @@ const InstitutionDashboard = () => {
       {/* Real Blockchain Issue Credential Modal */}
       <IssueCredentialModal
         isOpen={showIssueModal}
-        onClose={() => setShowIssueModal(false)}
+        onClose={() => {
+          setShowIssueModal(false);
+          fetchIssuedCredentials();
+        }}
         institution={institution}
+      />
+
+      {/* Real Blockchain Revoke Credential Modal */}
+      <RevokeCredentialModal
+        isOpen={Boolean(revokingCredential)}
+        credential={revokingCredential}
+        onClose={() => setRevokingCredential(null)}
+        onSuccess={handleRevokeSuccess}
       />
     </div>
   );

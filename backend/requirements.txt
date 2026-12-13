@@ -4,3 +4,5 @@ djangorestframework-simplejwt>=5.3.0
 django-cors-headers>=4.0.0
 python-dotenv>=1.0.0
 web3>=8.0.0  # Blockchain interaction wrapper per AGENTS.md
+Pillow>=10.0.0
+django-storages>=1.13.2

@@ -85,10 +85,35 @@ class BatchIssueRequestSerializer(serializers.Serializer):
     csv_file = serializers.FileField(required=True)
 
 
+class RevokeCredentialSerializer(serializers.Serializer):
+    """
+    Validates payload for POST /credentials/{id}/revoke/.
+    Requires a non-empty revocation reason.
+    """
+    reason = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        error_messages={
+            'required': 'Revocation reason is required.',
+            'blank': 'Revocation reason cannot be blank.',
+        }
+    )
+
+    def validate_reason(self, value):
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("Revocation reason cannot be empty.")
+        return cleaned
+
+
 class CredentialSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(read_only=True)
     student = serializers.SerializerMethodField()
+    student_name = serializers.CharField(source='student.full_name', read_only=True)
+    student_email = serializers.CharField(source='student.user.email', read_only=True)
     institution = serializers.SerializerMethodField()
+    institution_name = serializers.CharField(source='institution.name', read_only=True)
+    institution_trust_tier = serializers.IntegerField(source='institution.trust_tier', read_only=True)
     status = serializers.CharField(read_only=True)
 
     class Meta:
@@ -96,7 +121,11 @@ class CredentialSerializer(serializers.ModelSerializer):
         fields = (
             'id',
             'student',
+            'student_name',
+            'student_email',
             'institution',
+            'institution_name',
+            'institution_trust_tier',
             'credential_type',
             'title',
             'issue_date',

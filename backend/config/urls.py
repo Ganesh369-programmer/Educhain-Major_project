@@ -22,6 +22,14 @@ urlpatterns = [
     path('api/institutions/', include('apps.institutions.urls')),
     path('api/v1/institutions/', include('apps.institutions.urls')),
 
+    # Issuer wallet status routes (/api/issuers/ and /api/v1/issuers/)
+    path('api/issuers/', include('apps.institutions.issuers_urls')),
+    path('api/v1/issuers/', include('apps.institutions.issuers_urls')),
+
+    # Student routes (/api/student/ and /api/v1/student/)
+    path('api/student/', include('apps.students.urls')),
+    path('api/v1/student/', include('apps.students.urls')),
+
     path('api/credentials/', include('apps.credentials.urls')),
     path('api/v1/credentials/', include('apps.credentials.urls')),
 
@@ -32,9 +40,14 @@ urlpatterns = [
     path('api/verify/', include('apps.verification.urls')),
     path('api/v1/verify/', include('apps.verification.urls')),
 
-    path('api/recruiters/', include('apps.recruiters.urls')),
-    path('api/v1/recruiters/', include('apps.recruiters.urls')),
+    # Recruiter routes (/api/recruiter/ and /api/v1/recruiter/)
+    path('api/recruiter/', include('apps.recruiters.urls')),
+    path('api/v1/recruiter/', include('apps.recruiters.urls')),
 
     path('api/blockchain/', include('apps.blockchain.urls')),
     path('api/v1/blockchain/', include('apps.blockchain.urls')),
+
+    # Bulk Issuance Template routes (/api/templates/ and /api/v1/templates/)
+    path('api/templates/', include('apps.bulk_issuance.urls')),
+    path('api/v1/templates/', include('apps.bulk_issuance.urls')),
 ]
