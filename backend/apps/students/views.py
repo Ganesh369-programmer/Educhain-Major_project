@@ -76,7 +76,8 @@ class CreateCredentialShareView(generics.GenericAPIView):
         except (Credential.DoesNotExist, ValueError):
             raise NotFound({"detail": "Credential not found.", "code": "NOT_FOUND"})
 
-        if credential.student.user_id != request.user.id:
+        # Null-safe: unclaimed credentials (student=None) cannot be shared by anyone.
+        if not credential.student_id or credential.student.user_id != request.user.id:
             raise PermissionDenied({
                 "detail": "You do not own this credential.",
                 "code": "FORBIDDEN",

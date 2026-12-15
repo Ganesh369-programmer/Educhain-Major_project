@@ -171,11 +171,14 @@ class Command(BaseCommand):
             email = spec["email"]
             existing = User.objects.filter(email__iexact=email).first()
             if existing:
+                if not existing.email_verified:
+                    existing.email_verified = True
+                    existing.save(update_fields=["email_verified", "updated_at"])
                 self._skip(f"User {email} already exists (id={existing.id})")
                 users[email] = existing
                 continue
 
-            extra = {}
+            extra = {"email_verified": True}
             if spec.get("is_staff"):
                 extra["is_staff"] = True
             if spec.get("is_superuser"):

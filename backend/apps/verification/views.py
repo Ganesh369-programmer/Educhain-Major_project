@@ -361,7 +361,7 @@ class VerificationHistoryView(ListAPIView):
         allowed = False
         if user.role == UserRole.ADMIN:
             allowed = True
-        elif user.role == UserRole.STUDENT and credential.student.user_id == user.id:
+        elif user.role == UserRole.STUDENT and credential.student_id and credential.student.user_id == user.id:
             allowed = True
         elif user.role == UserRole.ISSUER:
             allowed = IssuerProfile.objects.filter(

@@ -50,4 +50,8 @@ urlpatterns = [
     # Bulk Issuance Template routes (/api/templates/ and /api/v1/templates/)
     path('api/templates/', include('apps.bulk_issuance.urls')),
     path('api/v1/templates/', include('apps.bulk_issuance.urls')),
+
+    # Bulk Issuance Validate & Preview routes (/api/bulk-issuance/ and /api/v1/bulk-issuance/)
+    path('api/bulk-issuance/', include('apps.bulk_issuance.bulk_urls')),
+    path('api/v1/bulk-issuance/', include('apps.bulk_issuance.bulk_urls')),
 ]

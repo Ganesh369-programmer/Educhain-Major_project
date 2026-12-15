@@ -5,4 +5,6 @@ django-cors-headers>=4.0.0
 python-dotenv>=1.0.0
 web3>=8.0.0  # Blockchain interaction wrapper per AGENTS.md
 Pillow>=10.0.0
+openpyxl>=3.1.0
+qrcode>=7.4.0
 django-storages>=1.13.2

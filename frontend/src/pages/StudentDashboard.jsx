@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
+import authService from '../services/authService';
 import studentService from '../services/studentService';
 import ShareCredentialModal from '../components/ShareCredentialModal';
 
@@ -76,6 +77,144 @@ const StudentDashboard = () => {
   const [isTogglingPublic, setIsTogglingPublic] = useState(false);
   const [profileError, setProfileError] = useState(null);
   const [copiedPublicLink, setCopiedPublicLink] = useState(false);
+
+  // Email verification & unclaimed credential claim state (Phase B3)
+  // Kept strictly in React state (never localStorage).
+  const [emailVerified, setEmailVerified] = useState(
+    typeof currentUser?.email_verified === 'boolean' ? currentUser.email_verified : true
+  );
+  const [verificationCode, setVerificationCode] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
+  const [sendingCode, setSendingCode] = useState(false);
+  const [verifyingCode, setVerifyingCode] = useState(false);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [verifyError, setVerifyError] = useState(null);
+  const [claimSuccessMsg, setClaimSuccessMsg] = useState(null);
+  const [claimableCount, setClaimableCount] = useState(0);
+  const [claiming, setClaiming] = useState(false);
+
+  // 1-second countdown timer for the 60s resend cooldown
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return undefined;
+    const timer = setTimeout(() => {
+      setCooldownSeconds((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [cooldownSeconds]);
+
+  const refreshVerificationAndClaimable = useCallback(async () => {
+    try {
+      const me = await authService.getCurrentUser();
+      const verified = Boolean(me?.email_verified);
+      setEmailVerified(verified);
+      if (verified) {
+        const count = await studentService.getClaimableCount();
+        setClaimableCount(count);
+      } else {
+        setClaimableCount(0);
+      }
+    } catch {
+      // Non-fatal; dashboard still renders credentials
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshVerificationAndClaimable();
+  }, [refreshVerificationAndClaimable]);
+
+  const mapVerifyError = (err, fallback) => {
+    const httpStatus = err.response?.status;
+    const code = err.response?.data?.code;
+    const detail = err.response?.data?.detail;
+    if (httpStatus === 429 || code === 'RATE_LIMITED') {
+      return detail || 'Too many requests. Please wait before trying again.';
+    }
+    if (code === 'CODE_EXPIRED') {
+      return 'That code has expired. Please request a new code.';
+    }
+    if (code === 'CODE_LOCKED') {
+      return 'Too many wrong attempts — this code is locked. Please request a new code.';
+    }
+    if (code === 'INVALID_CODE') {
+      return 'Incorrect verification code. Please check the 6-digit code and try again.';
+    }
+    if (code === 'NO_ACTIVE_CODE') {
+      return 'No active verification code found. Click "Send code" first.';
+    }
+    return detail || fallback;
+  };
+
+  const handleSendCode = async () => {
+    if (sendingCode || cooldownSeconds > 0) return;
+    setSendingCode(true);
+    setVerifyError(null);
+    setClaimSuccessMsg(null);
+    try {
+      const data = await studentService.sendEmailVerificationCode();
+      if (data?.already_verified) {
+        setEmailVerified(true);
+        await refreshVerificationAndClaimable();
+      } else {
+        setCodeSent(true);
+        setCooldownSeconds(data?.cooldown_seconds || 60);
+      }
+    } catch (err) {
+      if (err.response?.data?.retry_after) {
+        setCooldownSeconds(err.response.data.retry_after);
+      }
+      setVerifyError(mapVerifyError(err, 'Could not send verification code.'));
+    } finally {
+      setSendingCode(false);
+    }
+  };
+
+  const handleVerifyCode = async (e) => {
+    e.preventDefault();
+    const trimmed = verificationCode.trim();
+    if (!/^\d{6}$/.test(trimmed)) {
+      setVerifyError('Please enter the 6-digit code from your email.');
+      return;
+    }
+    setVerifyingCode(true);
+    setVerifyError(null);
+    setClaimSuccessMsg(null);
+    try {
+      const res = await studentService.verifyEmailCode(trimmed);
+      const count = res?.claimed_count ?? 0;
+      setEmailVerified(true);
+      setVerificationCode('');
+      setCodeSent(false);
+      setClaimSuccessMsg(
+        `Done! ${count} certificate(s) added to your account.`
+      );
+      setClaimableCount(0);
+      await fetchCredentials(true);
+    } catch (err) {
+      setVerifyError(mapVerifyError(err, 'Failed to verify code.'));
+    } finally {
+      setVerifyingCode(false);
+    }
+  };
+
+  const handleManualClaim = async () => {
+    if (claiming) return;
+    setClaiming(true);
+    setVerifyError(null);
+    setClaimSuccessMsg(null);
+    try {
+      const res = await studentService.claimCredentials();
+      const count = res?.claimed_count ?? 0;
+      setClaimSuccessMsg(
+        `Done! ${count} certificate(s) added to your account.`
+      );
+      setClaimableCount(0);
+      await fetchCredentials(true);
+    } catch (err) {
+      setVerifyError(mapVerifyError(err, 'Failed to claim certificates.'));
+    } finally {
+      setClaiming(false);
+    }
+  };
 
   const fetchStudentProfile = useCallback(async () => {
     try {
@@ -265,6 +404,101 @@ const StudentDashboard = () => {
             </div>
           </div>
         </div>
+
+        {/* Email Verification & Claim Banner (Phase B3) */}
+        {claimSuccessMsg && (
+          <div className="bg-emerald-950/60 border border-emerald-700/80 rounded-2xl p-4 text-sm text-emerald-200 flex items-center justify-between gap-4">
+            <span>✅ {claimSuccessMsg}</span>
+            <button
+              type="button"
+              onClick={() => setClaimSuccessMsg(null)}
+              className="text-xs text-emerald-300 hover:text-white underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {!emailVerified && (
+          <div className="bg-amber-950/40 border border-amber-700/70 rounded-2xl p-6 shadow-xl space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h2 className="text-base font-bold text-amber-200">
+                  Verify your email to receive certificates sent to you
+                </h2>
+                <p className="text-xs text-amber-200/80">
+                  Colleges can issue certificates to{' '}
+                  <span className="font-mono text-white">{currentUser?.email}</span>{' '}
+                  before you sign up. Verify ownership of this email to claim them.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleSendCode}
+                disabled={sendingCode || cooldownSeconds > 0}
+                className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-xl transition shrink-0"
+              >
+                {sendingCode
+                  ? 'Sending...'
+                  : cooldownSeconds > 0
+                  ? `Resend in ${cooldownSeconds}s`
+                  : codeSent
+                  ? 'Resend code'
+                  : 'Send code'}
+              </button>
+            </div>
+
+            {codeSent && (
+              <form onSubmit={handleVerifyCode} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={verificationCode}
+                  onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Enter 6-digit code"
+                  className="px-3.5 py-2 bg-slate-950 border border-slate-700 rounded-xl text-sm text-white font-mono tracking-widest focus:outline-none focus:border-amber-500 sm:w-48"
+                />
+                <button
+                  type="submit"
+                  disabled={verifyingCode || verificationCode.length !== 6}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-xl transition"
+                >
+                  {verifyingCode ? 'Verifying...' : 'Verify & Claim'}
+                </button>
+              </form>
+            )}
+
+            {verifyError && (
+              <p className="text-xs text-red-300 bg-red-950/60 border border-red-800/70 rounded-lg px-3 py-2">
+                {verifyError}
+              </p>
+            )}
+          </div>
+        )}
+
+        {emailVerified && claimableCount > 0 && (
+          <div className="bg-indigo-950/50 border border-indigo-700/70 rounded-2xl p-5 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-bold text-white">
+                You have {claimableCount} unclaimed certificate{claimableCount === 1 ? '' : 's'}
+              </h2>
+              <p className="text-xs text-slate-300">
+                Issued to your verified email address. Add them to your portfolio now.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleManualClaim}
+              disabled={claiming}
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold rounded-xl transition shrink-0"
+            >
+              {claiming
+                ? 'Claiming...'
+                : `Claim ${claimableCount} certificate${claimableCount === 1 ? '' : 's'}`}
+            </button>
+          </div>
+        )}
 
         {/* Public Career Profile Opt-In Card (Phase 13) */}
         {studentProfile && (

@@ -109,12 +109,35 @@ class LogoutSerializer(serializers.Serializer):
 class UserSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(read_only=True)
     profile = serializers.SerializerMethodField()
+    email_verified = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = User
-        fields = ('id', 'email', 'role', 'phone_number', 'is_active', 'created_at', 'profile')
-        read_only_fields = ('id', 'role', 'created_at')
+        fields = ('id', 'email', 'role', 'phone_number', 'email_verified', 'is_active', 'created_at', 'profile')
+        read_only_fields = ('id', 'role', 'email_verified', 'created_at')
 
     def get_profile(self, obj):
         # In later phases, links to StudentProfile, IssuerProfile, or RecruiterProfile
         return None
+
+
+class EmailVerifyCodeSerializer(serializers.Serializer):
+    """Validates a 6-digit email verification code submitted by the user."""
+    code = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        min_length=6,
+        max_length=6,
+        error_messages={
+            'required': 'Verification code is required.',
+            'blank': 'Verification code cannot be blank.',
+            'min_length': 'Verification code must be 6 digits.',
+            'max_length': 'Verification code must be 6 digits.',
+        },
+    )
+
+    def validate_code(self, value):
+        cleaned = value.strip()
+        if not cleaned.isdigit() or len(cleaned) != 6:
+            raise serializers.ValidationError("Verification code must be a 6-digit number.")
+        return cleaned

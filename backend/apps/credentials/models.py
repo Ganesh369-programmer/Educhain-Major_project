@@ -10,18 +10,35 @@ class CredentialStatus(models.TextChoices):
     REVOKED = 'REVOKED', 'Revoked'
 
 
+class ClaimStatus(models.TextChoices):
+    UNCLAIMED = 'UNCLAIMED', 'Unclaimed'
+    CLAIMED = 'CLAIMED', 'Claimed'
+
+
 class Credential(models.Model):
     # Primary identifier — also used on-chain as the credentialId seed.
     # Auto-generated UUID4 so every credential has a globally unique id.
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
-    # Core ownership/issuance links — every credential belongs to exactly one
-    # student (recipient) and was issued by exactly one institution.
+    # Core ownership/issuance links — every credential belongs to one institution
+    # and either an existing student profile (CLAIMED) or is held for a student's
+    # verified email address (UNCLAIMED, student=None).
     student = models.ForeignKey(
         'students.StudentProfile',
         on_delete=models.CASCADE,
         related_name='credentials',
+        null=True,
+        blank=True,
     )
+    # Always stored lowercase & trimmed so claim matching is consistent.
+    student_email = models.EmailField(blank=True, default='', db_index=True)
+    claim_status = models.CharField(
+        max_length=20,
+        choices=ClaimStatus.choices,
+        default=ClaimStatus.CLAIMED,
+        db_index=True,
+    )
+    claimed_at = models.DateTimeField(blank=True, null=True)
     institution = models.ForeignKey(
         Institution,
         on_delete=models.CASCADE,
@@ -74,10 +91,35 @@ class Credential(models.Model):
             models.Index(fields=['student']),
             models.Index(fields=['institution']),
             models.Index(fields=['status']),
+            models.Index(fields=['student_email']),
+            models.Index(fields=['claim_status']),
+        ]
+        # Enforces at the database level that a credential is never in a broken
+        # half-claimed state (e.g., CLAIMED without a student, or UNCLAIMED without
+        # a recipient email).
+        constraints = [
+            models.CheckConstraint(
+                check=(
+                    models.Q(student__isnull=False, claim_status=ClaimStatus.CLAIMED)
+                    | (
+                        models.Q(student__isnull=True, claim_status=ClaimStatus.UNCLAIMED)
+                        & ~models.Q(student_email='')
+                    )
+                ),
+                name='credential_student_claim_consistency',
+            )
         ]
 
+    def save(self, *args, **kwargs):
+        if self.student_email:
+            self.student_email = self.student_email.strip().lower()
+        elif self.student_id and self.student and self.student.user_id:
+            self.student_email = self.student.user.email.strip().lower()
+        super().save(*args, **kwargs)
+
     def __str__(self):
-        return f"{self.title} — {self.student.full_name} ({self.status})"
+        recipient = self.student.full_name if self.student_id else (self.student_email or 'Unclaimed')
+        return f"{self.title} — {recipient} ({self.status})"
 
 
 class CredentialShare(models.Model):

@@ -54,7 +54,7 @@ Decisions that were ambiguous in the original requirements and were resolved wit
 
 ## Q: Email verification for claiming credentials
 Claiming an unclaimed credential needs proof the student owns the email. Options: (a) send a 6-digit code by email (needs SMTP, can use console backend for demo), (b) trust the email typed at signup (weak, demo only).
-Current decision: use (a) with Django console email backend for the demo. Mark (b) as NOT allowed.
+Current decision: use (a) with Django console email backend (`EMAIL_BACKEND` env var, defaulting to `console.EmailBackend`) for the demo; 6-digit codes are stored as keyed SHA-256 hashes, compared in constant time, expire in 10 minutes, lock after 5 wrong attempts, and enforce a 60s cooldown / 5-per-hour send limit. Option (b) is NOT allowed.
 
 ## Q: Follow feature - DECIDED
 Simple one-way follow is in the MVP. Feed has "Following" and "Everyone" tabs.

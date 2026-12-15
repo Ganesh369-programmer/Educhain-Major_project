@@ -114,6 +114,43 @@ export const studentService = {
     const response = await apiClient.get(`/student/credentials/${credentialId}/shares/`);
     return Array.isArray(response.data) ? response.data : (response.data?.results || []);
   },
+
+  /**
+   * Request a 6-digit verification code sent to the logged-in user's own email.
+   * Calls POST /api/v1/auth/email/send-code/
+   */
+  async sendEmailVerificationCode() {
+    const response = await apiClient.post('/auth/email/send-code/', {});
+    return response.data;
+  },
+
+  /**
+   * Submit a 6-digit email verification code.
+   * On success, backend marks email_verified=True and auto-claims matching credentials.
+   * Calls POST /api/v1/auth/email/verify/
+   */
+  async verifyEmailCode(code) {
+    const response = await apiClient.post('/auth/email/verify/', { code });
+    return response.data; // { verified: true, claimed_count: N }
+  },
+
+  /**
+   * Claim any newly issued UNCLAIMED credentials for an already-verified student.
+   * Calls POST /api/v1/credentials/claim/
+   */
+  async claimCredentials() {
+    const response = await apiClient.post('/credentials/claim/', {});
+    return response.data; // { claimed_count: N }
+  },
+
+  /**
+   * Fetch count of UNCLAIMED credentials matching the verified student's email.
+   * Calls GET /api/v1/credentials/claimable-count/
+   */
+  async getClaimableCount() {
+    const response = await apiClient.get('/credentials/claimable-count/');
+    return response.data?.count ?? 0;
+  },
 };
 
 export default studentService;

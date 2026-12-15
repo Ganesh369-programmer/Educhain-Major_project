@@ -498,6 +498,13 @@ const InstitutionDashboard = () => {
                   <span>🖼️</span>
                   <span>Certificate Templates</span>
                 </Link>
+                <Link
+                  to="/institution/bulk-issue"
+                  className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold rounded-xl shadow-lg shadow-purple-600/25 transition flex items-center space-x-1.5"
+                >
+                  <span>📊</span>
+                  <span>Bulk Issue</span>
+                </Link>
                 <button
                   onClick={handleOpenIssueModal}
                   disabled={isCheckingStatusBeforeOpen}

@@ -8,6 +8,7 @@ import VerifyCredential from '../pages/VerifyCredential';
 import InstitutionRegister from '../pages/InstitutionRegister';
 import InstitutionDashboard from '../pages/InstitutionDashboard';
 import InstitutionTemplates from '../pages/InstitutionTemplates';
+import InstitutionBulkIssue from '../pages/InstitutionBulkIssue';
 import StudentDashboard from '../pages/StudentDashboard';
 import SharedCredentialView from '../pages/SharedCredentialView';
 import RecruiterDashboard from '../pages/RecruiterDashboard';
@@ -69,6 +70,14 @@ export const AppRoutes = () => {
         element={
           <ProtectedRoute allowedRoles={['ISSUER']}>
             <InstitutionTemplates />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/institution/bulk-issue"
+        element={
+          <ProtectedRoute allowedRoles={['ISSUER']}>
+            <InstitutionBulkIssue />
           </ProtectedRoute>
         }
       />

@@ -5,6 +5,8 @@ from apps.accounts.views import (
     CustomTokenRefreshView,
     LogoutView,
     CurrentUserView,
+    SendEmailVerificationCodeView,
+    VerifyEmailCodeView,
 )
 
 urlpatterns = [
@@ -13,4 +15,6 @@ urlpatterns = [
     path('refresh/', CustomTokenRefreshView.as_view(), name='auth_refresh'),
     path('logout/', LogoutView.as_view(), name='auth_logout'),
     path('me/', CurrentUserView.as_view(), name='user_me'),
+    path('email/send-code/', SendEmailVerificationCodeView.as_view(), name='auth_email_send_code'),
+    path('email/verify/', VerifyEmailCodeView.as_view(), name='auth_email_verify'),
 ]

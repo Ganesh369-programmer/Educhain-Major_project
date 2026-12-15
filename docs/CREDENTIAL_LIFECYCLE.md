@@ -62,3 +62,9 @@ Credential.status = REVOKED (terminal — no path back to ACTIVE)
 ## Why Keep the State List Minimal
 
 Extra states (e.g., "EXPIRED", "SUSPENDED") were considered but are out of scope for the initial build — only add a new state if a real requirement needs it, and update this file plus `DATABASE_SCHEMA.md` and `BLOCKCHAIN_SPECIFICATION.md` together when you do, so they never drift out of sync.
+
+## Claim Lifecycle (`UNCLAIMED` vs `CLAIMED`)
+
+Separate from the on-chain `status` (`PENDING` / `ACTIVE` / `REVOKED`), a `Credential` has an off-chain `claim_status`:
+- **`UNCLAIMED`**: Issued to `student_email` before the student has a verified account (`student=NULL`). Verifiable publicly by ID/QR (without exposing `student_email`), but hidden from student dashboards, public profiles, recruiter search, and share creation.
+- **`CLAIMED`**: Linked to a `StudentProfile` after the student proves ownership of the matching email via `POST /auth/email/verify/` or `POST /credentials/claim/`. Claiming never alters `document_hash`, `tx_hash`, or `status` (e.g., a revoked unclaimed credential remains `REVOKED` after being claimed).

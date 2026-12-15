@@ -164,6 +164,7 @@ REST_FRAMEWORK = {
         'verification': '60/minute',
         'public_profile': '60/minute',
         'recruiter_search': '60/minute',
+        'bulk_validate_preview': '30/hour',
     },
 }
 
@@ -227,5 +228,16 @@ if not WALLET_ENCRYPTION_KEY:
 
 # IPFS Configuration
 IPFS_API_URL = os.getenv('IPFS_API_URL', '')
+
+# Email configuration (defaults to console backend in development so 6-digit
+# verification codes print in the terminal instead of requiring an SMTP server).
+EMAIL_BACKEND = os.getenv(
+    'EMAIL_BACKEND',
+    'django.core.mail.backends.console.EmailBackend',
+)
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'noreply@educhain.local')
 IPFS_PROJECT_ID = os.getenv('IPFS_PROJECT_ID', '')
 IPFS_PROJECT_SECRET = os.getenv('IPFS_PROJECT_SECRET', '')
+
+# Frontend base URL used for generating verification QR URLs
+FRONTEND_BASE_URL = os.getenv('FRONTEND_BASE_URL', 'http://localhost:5173').rstrip('/')

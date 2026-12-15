@@ -32,6 +32,17 @@ All error responses follow: `{ "detail": "human readable message", "code": "MACH
 - Body: `{ "refresh" }` (blacklisted)
 - Response 205
 
+### POST /auth/email/send-code/
+- Auth: Bearer (any authenticated user)
+- Response 200: `{ "detail", "cooldown_seconds": 60 }` (sends 6-digit code via `EMAIL_BACKEND`; never returns code)
+- Errors: 429 (`RATE_LIMITED` — 60s cooldown or max 5/hour)
+
+### POST /auth/email/verify/
+- Auth: Bearer
+- Body: `{ "code": "123456" }`
+- Response 200: `{ "verified": true, "claimed_count": N }` (auto-claims matching `UNCLAIMED` credentials for `STUDENT` users)
+- Errors: 400 (`INVALID_CODE`, `CODE_EXPIRED`, `CODE_LOCKED`, `NO_ACTIVE_CODE`)
+
 ---
 
 ## Users
@@ -122,6 +133,16 @@ All error responses follow: `{ "detail": "human readable message", "code": "MACH
 - Body: `{ "reason" }`
 - Response 200: `{ "id", "status": "REVOKED", "tx_hash" }`
 - Errors: 403 (not the issuer), 409 (already revoked)
+
+### POST /credentials/claim/
+- Auth: Bearer (`STUDENT` with `email_verified=true` only)
+- Response 200: `{ "claimed_count": N }` (idempotent)
+- Errors: 403 (`FORBIDDEN` or `EMAIL_NOT_VERIFIED`)
+
+### GET /credentials/claimable-count/
+- Auth: Bearer (`STUDENT` with `email_verified=true` only)
+- Response 200: `{ "count": N }`
+- Errors: 403 (`FORBIDDEN` or `EMAIL_NOT_VERIFIED`)
 
 ---
 

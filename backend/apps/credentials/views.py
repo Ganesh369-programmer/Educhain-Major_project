@@ -534,12 +534,68 @@ class CredentialDetailView(generics.RetrieveAPIView):
 
         if user.role == UserRole.ADMIN:
             return obj
-        if user.role == UserRole.STUDENT and obj.student.user_id == user.id:
+        if user.role == UserRole.STUDENT and obj.student_id and obj.student.user_id == user.id:
             return obj
         if user.role == UserRole.ISSUER and IssuerProfile.objects.filter(user=user, institution=obj.institution).exists():
             return obj
 
         raise PermissionDenied("You do not have permission to view this credential.")
+
+
+class ClaimCredentialsView(generics.GenericAPIView):
+    """
+    POST /api/credentials/claim/
+
+    Authenticated STUDENT with email_verified=True only.
+    Atomically links all UNCLAIMED credentials matching request.user.email to
+    their StudentProfile. Idempotent: calling again returns claimed_count=0.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        user = request.user
+        if user.role != UserRole.STUDENT:
+            raise PermissionDenied({
+                "detail": "Only student accounts can claim credentials.",
+                "code": "FORBIDDEN",
+            })
+        if not user.email_verified:
+            raise PermissionDenied({
+                "detail": "Please verify your email address before claiming credentials.",
+                "code": "EMAIL_NOT_VERIFIED",
+            })
+
+        from apps.credentials.claim_service import claim_credentials_for_user
+        claimed_count = claim_credentials_for_user(user)
+        return Response({"claimed_count": claimed_count}, status=status.HTTP_200_OK)
+
+
+class ClaimableCountView(generics.GenericAPIView):
+    """
+    GET /api/credentials/claimable-count/
+
+    Authenticated STUDENT with email_verified=True only.
+    Returns { "count": N }. Returns 403 for unverified users so we never
+    reveal whether unclaimed credentials exist for an unverified email.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        user = request.user
+        if user.role != UserRole.STUDENT:
+            raise PermissionDenied({
+                "detail": "Only student accounts can check claimable credentials.",
+                "code": "FORBIDDEN",
+            })
+        if not user.email_verified:
+            raise PermissionDenied({
+                "detail": "Please verify your email address first.",
+                "code": "EMAIL_NOT_VERIFIED",
+            })
+
+        from apps.credentials.claim_service import get_claimable_count_for_user
+        count = get_claimable_count_for_user(user)
+        return Response({"count": count}, status=status.HTTP_200_OK)
 
 
 class ConflictError(APIException):

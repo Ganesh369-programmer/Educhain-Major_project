@@ -109,12 +109,14 @@ class RevokeCredentialSerializer(serializers.Serializer):
 class CredentialSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(read_only=True)
     student = serializers.SerializerMethodField()
-    student_name = serializers.CharField(source='student.full_name', read_only=True)
-    student_email = serializers.CharField(source='student.user.email', read_only=True)
+    student_name = serializers.SerializerMethodField()
+    student_email = serializers.SerializerMethodField()
     institution = serializers.SerializerMethodField()
     institution_name = serializers.CharField(source='institution.name', read_only=True)
     institution_trust_tier = serializers.IntegerField(source='institution.trust_tier', read_only=True)
     status = serializers.CharField(read_only=True)
+    claim_status = serializers.CharField(read_only=True)
+    claimed_at = serializers.DateTimeField(read_only=True)
 
     class Meta:
         model = Credential
@@ -123,6 +125,8 @@ class CredentialSerializer(serializers.ModelSerializer):
             'student',
             'student_name',
             'student_email',
+            'claim_status',
+            'claimed_at',
             'institution',
             'institution_name',
             'institution_trust_tier',
@@ -141,7 +145,17 @@ class CredentialSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_student(self, obj):
-        return str(obj.student_id)
+        return str(obj.student_id) if obj.student_id else None
+
+    def get_student_name(self, obj):
+        # Unclaimed credentials have student=None until claimed by the student.
+        return obj.student.full_name if obj.student_id else None
+
+    def get_student_email(self, obj):
+        # Prefer the linked student's email if claimed; fall back to stored student_email for unclaimed rows.
+        if obj.student_id and obj.student.user_id:
+            return obj.student.user.email
+        return obj.student_email or None
 
     def get_institution(self, obj):
         return str(obj.institution_id)

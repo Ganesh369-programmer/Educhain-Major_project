@@ -15,6 +15,7 @@ Purpose: base authentication record for every role.
 | password_hash | string | yes | Django's hasher |
 | role | enum(ADMIN, STUDENT, ISSUER, RECRUITER) | yes | |
 | is_active | bool | yes | default true |
+| email_verified | bool | yes | default false; resets to false if email changes |
 | phone_number | string | no | |
 | created_at / updated_at | datetime | yes | |
 
@@ -84,7 +85,10 @@ Purpose: off-chain metadata mirror of an on-chain credential record.
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | id | UUID/PK | yes | also used as the on-chain `credentialId` (bytes32 derived) |
-| student | FK → StudentProfile | yes | |
+| student | FK → StudentProfile | no | nullable for `UNCLAIMED` credentials; set on claim |
+| student_email | string (email) | no | indexed lowercase; required when `claim_status=UNCLAIMED` |
+| claim_status | enum(UNCLAIMED, CLAIMED) | yes | default CLAIMED; DB CheckConstraint enforces `(student IS NOT NULL AND CLAIMED) OR (student IS NULL AND UNCLAIMED AND student_email != '')` |
+| claimed_at | datetime | no | timestamp when student claimed the credential |
 | institution | FK → Institution | yes | issuer at time of issuance |
 | credential_type | string | yes | e.g. "Degree", "Internship Certificate" |
 | title | string | yes | e.g. "B.E. Computer Engineering" |
